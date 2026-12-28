@@ -21,6 +21,7 @@
 | 数据库 | 用途 | 数据来源 |
 | --- | --- | --- |
 | `hotel_management` | 开发、演示，保留业务记录 | `--opening` 开业名册 |
+| `hotel_management_demo` | 独立演示库，保留演示进度 | `HOTEL_ENV=demo` 下 `--env=demo`；首次操作前可运行 `tests/showcase_tests.php` |
 | `hotel_management_test` | 独立可重置回归库 | `--env=test --reset` 使用 F01 |
 
 ## 执行回归（PowerShell）
@@ -35,6 +36,9 @@ $env:HOTEL_ENV = 'test'
 # 旧流程使用固定日期 2027-01-10；测试配置的 initial_business_date 应保持此默认值。
 & $php hsytt/database/init_db.php --env=test --reset
 & $php hsytt/database/tests/integration_tests.php
+
+& $php hsytt/database/init_db.php --env=test --reset
+& $php hsytt/database/tests/operations_tests.php
 
 # 恢复独立初态，再验证双入口、迁移与并发。
 & $php hsytt/database/init_db.php --env=test --reset
@@ -60,8 +64,8 @@ $env:HOTEL_HTTP_TEST_PASSWORD = [guid]::NewGuid().ToString('N')
 python hsytt/database/tests/http_tests.py http://127.0.0.1:18089/hotel.php
 ```
 
-关闭两个测试终端结束该次测试。`setup_http_fixtures.php` 仅修改独立测试库的测试账号。不要将脚本输出中的检查项数直接当成[72 条验收场景](项目协作/验收执行表.csv)的通过数。
+关闭两个测试终端结束该次测试。`setup_http_fixtures.php` 仅修改独立测试库的测试账号。检查项为自动化断言；人工验收另行记录浏览器、数据准备、操作步骤、实际结果和复测情况。首次生成的演示库还可执行 `php hsytt/database/tests/showcase_tests.php` 核对房态、营业日和已结账账单。
 
 ### 更新字段字典
 
-在测试库应用全部迁移后，运行 `php hsytt/database/tests/export_schema.php`，再运行 `python hsytt/database/generate_dictionary.py`。前者仅导出表结构到本地运行目录，后者重建[主文档](项目协作/酒店系统业务数据流与数据库字段.md)中标记的字段字典。新增表或字段时先更新生成器的名称、排序和含义，再复核差异。
+在测试库应用全部迁移后，运行 `php hsytt/database/tests/export_schema.php`，再运行 `python hsytt/database/generate_dictionary.py`。脚本只读取结构元数据，在 `hsytt/runtime/hotel-v2-test/` 生成 `schema.json` 和 `data-dictionary.md`。当前结构为 26 张表、342 个字段，含字段类型、主外键、可空性、默认值和索引。新增表或字段时同步更新生成器，禁止将真实业务库导出到仓库。

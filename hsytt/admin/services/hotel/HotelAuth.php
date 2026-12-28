@@ -1,6 +1,6 @@
 <?php
 /**
- * 酒店集中认证、CSRF 与四角色权限控制（严格隔离员工后台与客户在线端）
+ * 酒店集中认证、CSRF 与岗位权限控制（严格隔离员工后台与客户在线端）
  */
 class HotelAuth
 {
@@ -11,35 +11,44 @@ class HotelAuth
     private static $requestId = null;
 
     /**
-     * 集中权限矩阵（对应《详细业务拆解.md》第 12 节）
+     * 员工操作权限，菜单和控制器共用。
      */
     private static $permissions = array(
-        'dashboard.view'       => array('admin', 'reception', 'housekeeping', 'manager'),
-        'room_status.view'     => array('admin', 'reception', 'housekeeping', 'manager'),
-        'room_status.maintain' => array('admin', 'housekeeping'),
+        'dashboard.view'       => ['reception','manager'],
+        'room_status.view'     => ['reception','housekeeping','manager'],
+        'room_status.maintain' => ['housekeeping'],
+        'settings.view'        => ['admin','marketing','manager'],
+        'rooms.write'          => ['marketing'],
+        'rates.view'           => ['marketing','manager','reception'],
+        'rates.adjust'         => ['reception'],
+        'rates.policy'         => ['marketing'],
+        'shift.view'           => ['reception','manager'],
+        'shift.write'          => ['reception'],
         'admin.manage'         => array('admin'),
-        'member.view'          => array('admin', 'reception', 'manager'),
-        'member.create_edit'   => array('admin', 'reception'),
-        'member.discount'      => array('admin'),
+        'member.view'          => ['marketing','manager'],
+        'member.create_edit'   => ['marketing'],
+        'member.discount'      => ['marketing'],
         'reservation.view'     => array('reception', 'manager'),
         'reservation.write'    => array('reception'),
         'stay.view'            => array('reception', 'manager'),
         'stay.write'           => array('reception'),
-        'profile.view'         => array('reception', 'manager', 'admin'),
-        'profile.write'        => array('reception', 'admin'),
-        'guest.decrypt_doc'    => array('reception', 'manager', 'admin'),
-        'service.view'         => array('reception', 'housekeeping', 'manager'),
-        'service.create'       => array('reception', 'housekeeping'),
-        'service.handle'       => array('housekeeping'),
-        'service.cancel'       => array('reception', 'housekeeping'),
+        'profile.view'         => ['marketing','manager'],
+        'profile.write'        => ['marketing'],
+        'guest.decrypt_doc'    => ['reception'],
+        'service.view'         => ['housekeeping','manager'],
+        'service.create'       => ['housekeeping'],
+        'service.handle'       => ['housekeeping'],
+        'service.cancel'       => ['housekeeping'],
+        'service.lost'         => ['housekeeping'],
         'billing.view'         => array('reception', 'manager'),
-        'billing.write'        => array('reception'),
+        'billing.write'        => [], // 收费由完成送餐的工单入账，不开放自由录入、冲销
         'payment.write'        => array('reception'),
         'checkout.write'       => array('reception'),
         'night_audit.view'     => array('manager'),
         'night_audit.run'      => array('manager'),
         'report.view'          => array('manager', 'reception'),
         'report.full'          => array('manager'),
+        'report.export'        => ['manager','reception'],
         'log.view'             => array('admin', 'manager'),
     );
 

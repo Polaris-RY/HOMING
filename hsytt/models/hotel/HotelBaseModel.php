@@ -13,7 +13,7 @@ abstract class HotelBaseModel extends CActiveRecord
         if (!parent::beforeSave()) {
             return false;
         }
-        $now = date('Y-m-d H:i:s');
+        $now = HotelDate::now();
         if ($this->getIsNewRecord() && $this->hasAttribute('created_at') && empty($this->created_at)) {
             $this->created_at = $now;
         }
@@ -42,11 +42,15 @@ abstract class HotelBaseModel extends CActiveRecord
      */
     public function getFirstErrorMessage()
     {
-        foreach ($this->getErrors() as $msgs) {
-            if (!empty($msgs)) {
-                return $msgs[0];
-            }
+        $errors = $this->getFlatErrors();
+        return $errors ? reset($errors) : '数据校验失败';
+    }
+
+    /** 需要返回字段提示的表单保存失败时，由上层事务统一回滚。 */
+    public function saveOrFail()
+    {
+        if (!$this->save()) {
+            throw new HotelException($this->getFirstErrorMessage(), 422, $this->getFlatErrors());
         }
-        return '数据校验失败';
     }
 }

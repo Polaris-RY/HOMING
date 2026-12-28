@@ -20,6 +20,7 @@ if (is_dir($sessionDir) && is_writable($sessionDir)) {
 }
 
 if (session_status() === PHP_SESSION_NONE) {
+    if (getenv('HOTEL_ENV')==='demo' || (getenv('HOTEL_ENV')!=='test' && is_file($runtimeDir.'/unified.lock'))) { session_name('HOMINGDEMO'); }
     session_start();
 }
 

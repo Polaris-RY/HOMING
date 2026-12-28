@@ -22,13 +22,16 @@ function rejects($fn, $status, $label) {
     catch (HotelException $e) { expect($e->httpStatus === $status, $label . ' [' . $e->httpStatus . ']'); }
 }
 function booking($key, $start, $end, $type = 1, $quantity = 1) {
-    return array('request_key'=>$key, 'contact_name'=>'业务测试客人','contact_phone'=>'13900010001',
+    return array('request_key'=>$key, 'contact_name'=>'程知遥','contact_phone'=>'10000001001',
         'planned_checkin_date'=>$start,'planned_checkout_date'=>$end,
         'room_requests'=>array(array('room_type_id'=>$type,'quantity'=>$quantity)));
 }
 function guests($segmentId, $suffix = '01') {
-    return array($segmentId=>array(array('name'=>'测试住客','document_type'=>'other',
-        'document_no'=>'TEST-V2-'.$suffix,'phone'=>'13900010001','is_primary'=>1)));
+    $people = ['01'=>['程知遥','1995-01-13'], 'move'=>['乔予安','1990-03-15'],
+        'team1'=>['季清和','1986-09-04'], 'team2'=>['许之南','1998-02-28']];
+    [$name,$birthday] = $people[$suffix];
+    return [$segmentId=>[['name'=>$name,'document_type'=>'other','birth_date'=>$birthday,
+        'document_no'=>'TEST-V2-'.$suffix,'phone'=>'10000001001','is_primary'=>1]]];
 }
 try {
     $db = Yii::app()->db;
@@ -49,7 +52,7 @@ try {
     rejects(function() use ($payload) { $payload['remark']='changed'; ReservationService::createReservation($payload,'customer',1); },409,'Same request cannot change payload');
     rejects(function() use ($id) { ReservationService::cancelReservation($id,'cancel','customer',2); },404,'Cannot cancel another customer order');
     $group = booking('v2-group',$d,$d2,1,2);
-    $group['order_type']='group'; $group['group_name']='课程测试团';
+    $group['order_type']='group'; $group['group_name']='知行建筑考察团';
     $g = ReservationService::createReservation($group,'staff',2);
     expect(count($g['segments'])===2,'Group creates two shared-structure room slots');
     rejects(function() use ($d,$d2) { ReservationService::createReservation(booking('v2-full',$d,$d2),'customer',2); },409,'Room-type inventory cannot oversell');
@@ -146,6 +149,7 @@ try {
     expect(HotelOrderRoom::model()->count("order_id=:o AND room_id=1 AND status IN ('reserved','active')",array(':o'=>$move['id']))==0,'Move releases old room future extensions');
     expect(HotelGuest::model()->count('order_room_id=:s AND checkout_at IS NULL',array(':s'=>$newSeg->id))==1,'Guests move to new segment');
     $early = CheckoutService::previewCheckout($move['id']);
+    expect($early['room_nights']===1,'Early departure counts only the new room night, not the cancelled extension');
     expect($early['expense_summary']['receivable_total']==='400.00','Same-day checkout after move charges one new-room night');
     PaymentService::recordPayment(array('request_key'=>'v2-move-pay','order_id'=>$move['id'],'direction'=>'receipt','purpose'=>'settlement','amount'=>'400','method'=>'cash'),2);
     CheckoutService::settleCheckout($move['id'],'v2-move-settle',2);
@@ -153,14 +157,16 @@ try {
     $tasks = HotelServiceRecord::model()->findAll("status='pending' AND service_type='cleaning'");
     foreach ($tasks as $task) { RoomStatusService::completeService($task->id,'已清洁',4); }
     $teamPayload = booking('v2-team-checkout',$start,$end,1,2);
-    $teamPayload['order_type']='group'; $teamPayload['group_name']='统一结账团';
+    $teamPayload['order_type']='group'; $teamPayload['group_name']='山海读书会';
     $team = ReservationService::createReservation($teamPayload,'staff',2);
     $s1=$team['segments'][0]['segment_id']; $s2=$team['segments'][1]['segment_id'];
     rejects(function() use ($team,$s1,$s2) { RoomAssignmentService::assign($team['id'],array($s1=>1,$s2=>1),2); },409,'Group slots cannot share one room');
     expect(HotelOrderRoom::model()->findByPk($s1)->room_id===null,'Failed group assignment rolls back first assignment');
     RoomAssignmentService::assign($team['id'],array($s1=>1,$s2=>2),2);
     StayService::checkIn($team['id'],guests($s1,'team1')+guests($s2,'team2'),null,2);
-    expect(CheckoutService::previewCheckout($team['id'])['expense_summary']['receivable_total']==='600.00','Group checkout sums two room slots');
+    $teamPreview = CheckoutService::previewCheckout($team['id']);
+    expect($teamPreview['expense_summary']['receivable_total']==='600.00','Group checkout sums two room slots');
+    expect($teamPreview['room_nights']===2,'Two rooms for one night count as two billable room nights');
     GuestIdentityService::bindOrderMember($team['id'],1,2);
     expect(CheckoutService::previewCheckout($team['id'])['expense_summary']['receivable_total']==='540.00','Membership can be verified at checkout');
     PaymentService::recordPayment(array('request_key'=>'v2-team-pay','order_id'=>$team['id'],'direction'=>'receipt','purpose'=>'settlement','amount'=>'540','method'=>'cash'),2);
@@ -182,10 +188,11 @@ try {
     $rd=HotelDate::getOpenBusinessDate(); $rd1=HotelDate::addDays($rd,1); $rd2=HotelDate::addDays($rd,2);
     $renew = ReservationService::createReservation(booking('v2-renew',$rd,$rd1),'staff',2);
     $rs = $renew['segments'][0]['segment_id'];
-    $db->createCommand()->update('guest_profiles', ['room_pref'=>'近电梯、浴室有扶手','birthday'=>$rd],
+    $birthdayDate = '1995'.substr($rd,4);
+    $db->createCommand()->update('guest_profiles', ['room_pref'=>'近电梯、浴室有扶手','birthday'=>$birthdayDate],
         'document_no_hash=:h', [':h'=>HotelCrypto::hashDocument('other','TEST-V2-01')]);
     $db->createCommand()->update('rooms', ['remark'=>'近电梯，有扶手'], 'id=1');
-    $welcome = GuestCareService::welcome(['segment_id'=>$rs,'document_type'=>'other','document_no'=>'TEST-V2-01','name'=>'测试住客']);
+    $welcome = GuestCareService::welcome(['segment_id'=>$rs,'document_type'=>'other','document_no'=>'TEST-V2-01','name'=>'程知遥','birth_date'=>$birthdayDate]);
     expect($welcome['visits']===1 && $welcome['last_room']==='301' && $welcome['rooms'][0]['number']==='301'
         && count($welcome['rooms'][0]['reasons'])===3, 'Known guest history and matching room preferences');
     expect(GuestCareService::birthdayDuring('2000-01-01','2026-12-31','2027-01-02')==='2027-01-01'

@@ -8,7 +8,7 @@ try {
     }
     $start = HotelDate::addDays(HotelDate::getOpenBusinessDate(),7);
     $result = ReservationService::createReservation(array('request_key'=>$argv[1],
-        'contact_name'=>'并发测试','contact_phone'=>'13900019999',
+        'contact_name'=>'徐景岚','contact_phone'=>'10000001004',
         'planned_checkin_date'=>$start, 'planned_checkout_date'=>HotelDate::addDays($start,1),
         'room_requests'=>array(array('room_type_id'=>2,'quantity'=>1))), 'staff',2);
     echo json_encode(array('status'=>201,'order_id'=>$result['id']));

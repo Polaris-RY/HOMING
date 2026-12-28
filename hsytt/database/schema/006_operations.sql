@@ -1,0 +1,32 @@
+CREATE TABLE IF NOT EXISTS guest_notes (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  guest_id BIGINT UNSIGNED NOT NULL,
+  author_id BIGINT UNSIGNED NOT NULL,
+  note VARCHAR(300) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (guest_id) REFERENCES guests(id),
+  FOREIGN KEY (author_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='前台入住服务备注';
+
+CREATE TABLE IF NOT EXISTS shift_reports (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  business_date DATE NOT NULL,
+  operator_id BIGINT UNSIGNED NOT NULL,
+  started_at DATETIME NOT NULL,
+  closed_at DATETIME NOT NULL,
+  last_log_id BIGINT UNSIGNED NOT NULL,
+  last_payment_id BIGINT UNSIGNED NOT NULL,
+  arrivals INT UNSIGNED NOT NULL,
+  departures INT UNSIGNED NOT NULL,
+  receipts DECIMAL(14,2) NOT NULL,
+  refunds DECIMAL(14,2) NOT NULL,
+  opening_float DECIMAL(14,2) NOT NULL DEFAULT 0,
+  cash_receipts DECIMAL(14,2) NOT NULL DEFAULT 0,
+  cash_refunds DECIMAL(14,2) NOT NULL DEFAULT 0,
+  expected_cash DECIMAL(14,2) NOT NULL DEFAULT 0,
+  counted_cash DECIMAL(14,2) NULL,
+  cash_variance DECIMAL(14,2) NULL,
+  handover VARCHAR(1000) NOT NULL,
+  UNIQUE KEY uk_shift (operator_id, started_at),
+  FOREIGN KEY (operator_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='前台交班快照';

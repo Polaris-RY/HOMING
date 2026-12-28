@@ -55,7 +55,7 @@ $available = array_filter($rooms, static fn($room) => $room['available_count'] >
           <p><?php echo CHtml::encode($rm['description']); ?></p>
           <div class="suite-bottom">
             <div><strong>¥<?php echo CHtml::encode(preg_replace('/\.00$/','',$rm['base_price'])); ?></strong> / 晚
-              <small>建议押金 ¥<?php echo CHtml::encode($rm['default_deposit']); ?> / 间</small>
+               <small>预付 ¥<?php echo CHtml::encode($rm['default_deposit']); ?> / 间</small>
             </div>
             <?php if ($qty): ?>
               <div class="stepper" role="group" aria-label="<?php echo $name; ?>间数">
@@ -68,6 +68,7 @@ $available = array_filter($rooms, static fn($room) => $room['available_count'] >
         </div>
       </article>
     <?php endforeach; ?>
+    <?php if ($available): ?><a id="jumpToSummary" href="#bookingSummary" hidden></a><?php endif; ?>
   </section>
   <?php if ($available): ?>
   <aside class="booking-summary" id="bookingSummary">
@@ -76,27 +77,22 @@ $available = array_filter($rooms, static fn($room) => $room['available_count'] >
     <p><?php echo CHtml::encode($checkin . ' 至 ' . $checkout); ?> · <?php echo (int)$nights; ?> 晚</p>
     <div id="selectedRooms" aria-live="polite">点击房型旁的 + 选择间数</div>
     <div class="estimate"><span>预计房费</span><strong id="estimatedRate">¥0.00</strong></div>
-    <p id="depositHint">入住押金另计，离店时多退少补。</p>
-    <p>到店付款，会员房费优惠在退房时核定。</p>
+    <p id="depositHint">确认预订时支付预付金。</p>
+    <p>预付金可抵扣住中消费，离店时多退少补。会员房费优惠在退房时核定。</p>
     <?php if ($customer): ?>
-      <form id="portalBookForm" action="<?php echo $this->createUrl('hotelPortal/book'); ?>" method="post" data-orders="<?php echo $this->createUrl('hotelPortal/myOrders'); ?>">
+      <form id="portalBookForm" method="post" data-cart="<?= $this->createUrl('hotelPortal/cart') ?>" data-account="<?= (int)$customer->id ?>">
         <label>预订联系人<input name="contact_name" autocomplete="name" maxlength="50" value="<?php echo CHtml::encode($customer->display_name); ?>" required /></label>
-        <label>联系电话<input name="contact_phone" type="tel" autocomplete="tel" maxlength="30" value="<?php echo CHtml::encode($customer->phone); ?>" required /></label>
-        <div class="booking-pair">
-          <label>订单类型<select name="order_type"><option value="individual">散客</option><option value="group">团队</option></select></label>
-          <label>预计抵达（选填）<input type="time" name="expected_arrival_time" /></label>
-        </div>
-        <label hidden>团队名称<input name="group_name" maxlength="100" disabled /></label>
+        <label>联系电话<input name="contact_phone" type="tel" autocomplete="tel" maxlength="30" pattern="<?= GuestInput::PHONE_PATTERN ?>" title="<?= GuestInput::PHONE_HINT ?>" value="<?php echo CHtml::encode($customer->phone); ?>" required /></label>
+        <label>预计抵达（选填）<input type="time" name="expected_arrival_time" /></label>
         <label>入住偏好（选填）<input name="remark" placeholder="如安静、近电梯、需要儿童床围" maxlength="500" /></label>
         <div id="portalNotice" role="status"></div>
-        <button type="submit" class="btn btn-primary" disabled>提交在线预订</button>
+        <button type="submit" class="btn btn-primary" disabled>加入购物车</button>
       </form>
     <?php else: ?>
       <a class="btn btn-primary" href="<?php echo $this->createUrl('hotelPortal/login'); ?>">登录后预订</a>
       <a class="register-link" href="<?php echo $this->createUrl('hotelPortal/register'); ?>">首次来访？注册宾客账号</a>
     <?php endif; ?>
   </aside>
-  <a id="jumpToSummary" href="#bookingSummary" hidden></a>
   <?php endif; ?>
 </div>
 <?php endif; ?>
@@ -109,4 +105,4 @@ $available = array_filter($rooms, static fn($room) => $room['available_count'] >
     <button type="button" data-turn="1">下一张 →</button>
   </div>
 </dialog>
-<script src="<?php echo $base; ?>/static/hotel/js/booking.js?v=2"></script>
+<script src="<?php echo $base; ?>/static/hotel/js/booking.js?v=5"></script>

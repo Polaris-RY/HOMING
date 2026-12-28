@@ -16,29 +16,74 @@ class RoomTypeInventoryService
         $types = Yii::app()->db->createCommand("SELECT id,type_code,type_name,
             bed_description,max_guests,base_price,default_deposit,description FROM room_types
             WHERE status='active' ORDER BY id")->queryAll();
+        $quotes = self::quotes(array_column($types,'id'), $start, $end);
         foreach ($types as &$type) {
-            $type['available_count'] = self::minimumAvailable($type['id'], $start, $end);
+            $quote = $quotes[$type['id']];
+            $type['available_count'] = $quote['available_count'];
+            $type['base_price'] = $quote['nightly_rate'];
         }
         return $types;
     }
 
+    /** 客户查房和前台选房共用入住日价格、整段住期最少余量。 */
+    public static function quotes(array $typeIds, $start, $end)
+    {
+        $typeIds = array_unique(array_map('intval', $typeIds));
+        if (!$typeIds) { return []; }
+        $rates = RatePolicyService::ratesFor($typeIds, $start);
+        $available = self::remainingByType($typeIds, $start, $end);
+        $quotes = [];
+        foreach ($typeIds as $id) {
+            $quotes[$id] = ['nightly_rate'=>$rates[$id], 'available_count'=>max(0,$available[$id])];
+        }
+        return $quotes;
+    }
+
     public static function minimumAvailable($typeId, $start, $end, $excludeSegmentId = 0, $raw = false)
     {
-        $capacity = (int)Yii::app()->db->createCommand("SELECT COUNT(*) FROM rooms
-            WHERE room_type_id=:t AND is_enabled=1 AND current_status<>'maintenance'")
-            ->queryScalar(array(':t'=>$typeId));
-        $minimum = $capacity;
-        foreach (HotelDate::eachNight($start, $end) as $date) {
-            $held = (int)Yii::app()->db->createCommand("SELECT COUNT(*) FROM order_rooms s
-                JOIN orders o ON o.id=s.order_id WHERE s.room_type_id=:t AND s.id<>:x
-                AND o.status IN ('reserved','checked_in') AND s.status IN ('reserved','active')
-                AND s.planned_start_date<=:d AND (s.planned_end_date>:d
-                  OR (s.status='active' AND s.planned_end_date<=:open AND NOT EXISTS (SELECT 1 FROM order_rooms n
-                    WHERE n.previous_segment_id=s.id AND n.status='reserved')))")
-                ->queryScalar(array(':t'=>$typeId, ':x'=>$excludeSegmentId, ':d'=>$date, ':open'=>HotelDate::getOpenBusinessDate()));
-            $minimum = min($minimum, $capacity - $held);
-        }
+        $minimum = self::remainingByType([(int)$typeId], $start, $end, $excludeSegmentId)[(int)$typeId];
         return $raw ? $minimum : max(0, $minimum);
+    }
+
+    /** 仅在入住、离店日改变占用量；同日先合计增减，保证 [入住, 离店) 相邻不重叠。 */
+    private static function remainingByType(array $typeIds, $start, $end, $excludeSegmentId = 0)
+    {
+        $db = Yii::app()->db;
+        $ids = implode(',', array_map('intval', $typeIds));
+        $rooms = $db->createCommand("SELECT room_type_id, COUNT(*) capacity FROM rooms
+            WHERE room_type_id IN ($ids) AND is_enabled=1 AND current_status<>'maintenance' GROUP BY room_type_id")->queryAll();
+        $capacity = array_column($rooms,'capacity','room_type_id');
+        // 已过离店日而未退房的住客继续占用，已安排续住段的除外。
+        $stays = $db->createCommand("SELECT s.room_type_id, s.planned_start_date,
+                IF(s.status='active' AND s.planned_end_date<=:open AND NOT EXISTS (
+                    SELECT 1 FROM order_rooms n WHERE n.previous_segment_id=s.id AND n.status='reserved'
+                ), :end, s.planned_end_date) AS occupied_until
+            FROM order_rooms s JOIN orders o ON o.id=s.order_id
+            WHERE s.room_type_id IN ($ids) AND s.id<>:excluded AND s.planned_start_date<:end
+              AND s.status IN ('reserved','active') AND o.status IN ('reserved','checked_in')
+            HAVING occupied_until>:start")->queryAll(true, [':open'=>HotelDate::getOpenBusinessDate(),
+                ':start'=>$start, ':end'=>$end, ':excluded'=>$excludeSegmentId]);
+        $changes = [];
+        foreach ($stays as $stay) {
+            $id = $stay['room_type_id'];
+            $in = max($start, $stay['planned_start_date']);
+            $out = $stay['occupied_until'];
+            if ($in >= $out) { continue; }
+            $changes[$id][$in] = ($changes[$id][$in] ?? 0) + 1;
+            $changes[$id][$out] = ($changes[$id][$out] ?? 0) - 1;
+        }
+        $remaining = [];
+        foreach ($typeIds as $id) {
+            $byDate = $changes[$id] ?? [];
+            ksort($byDate);
+            $held = $peak = 0;
+            foreach ($byDate as $delta) {
+                $held += $delta;
+                $peak = max($peak, $held);
+            }
+            $remaining[$id] = (int)($capacity[$id] ?? 0) - $peak;
+        }
+        return $remaining;
     }
 
     public static function assertCapacity($typeId, $start, $end, $quantity = 1, $excludeSegmentId = 0)

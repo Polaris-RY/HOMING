@@ -5,14 +5,16 @@ $statusLabels = HotelOrder::statusLabels();
 <div class="topbar">
   <div>
     <div class="eyebrow">Stay &amp; History · <?php echo CHtml::encode($openDate); ?></div>
-    <h1>入住办理、换房续住与历史住客</h1>
+    <h1><?= $canWrite?'换房与续住':'住客查询' ?></h1>
   </div>
+  <a class="btn btn-ghost" href="<?= CHtml::encode($this->createUrl('hotelStay/history',['q'=>$q])) ?>">查全部历史与账单 ↗</a>
 </div>
+<?php if (!$canWrite) $this->renderPartial('//layouts/hotel_search',['keyword'=>$q,'hint'=>'订单号 / 住客 / 电话 / 房号 / 团队']); ?>
 
 <div id="stayNotice"></div>
 
 <div class="panel scroll">
-  <div class="phead"><h2>1. 待入住与在住订单</h2></div>
+  <div class="phead"><h2><?= $canWrite?'当前订单':'待入住与在住订单' ?></h2></div>
   <?php if (empty($activeOrders)): ?>
     <div class="empty">当前暂无待入住或在住订单</div>
   <?php else: ?>
@@ -20,7 +22,7 @@ $statusLabels = HotelOrder::statusLabels();
       <thead><tr><th>订单号</th><th>联系人</th><th>计划入离</th><th>有效房间分段与住客</th><th>状态</th><th>操作</th></tr></thead>
       <tbody>
         <?php foreach ($activeOrders as $o): ?>
-          <tr>
+          <tr class="stay-target" id="stay-<?= (int)$o->id ?>">
             <td><b><?php echo CHtml::encode($o->order_no); ?></b></td>
             <td><?php echo CHtml::encode($o->contact_name . ' (' . $o->contact_phone . ')'); ?></td>
             <td><?php echo CHtml::encode($o->planned_checkin_date . ' — ' . $o->planned_checkout_date); ?></td>
@@ -44,6 +46,7 @@ $statusLabels = HotelOrder::statusLabels();
             <td><span class="tag <?php echo $o->status === 'checked_in' ? 'tag-dark' : 'tag-gold'; ?>"><?php echo CHtml::encode($statusLabels[$o->status] ?? $o->status); ?></span></td>
             <td>
               <div class="row">
+                <a class="trace-link" href="<?= $this->createUrl('hotelBilling/index',['order_id'=>$o->id]) ?>">整单账务</a>
                 <?php if ($canWrite && $o->status === 'reserved'): ?>
                   <a class="btn btn-primary btn-sm" href="<?php echo $this->createUrl('hotelStay/checkIn', array('order_id' => $o->id)); ?>">办理入住</a>
                 <?php elseif ($canWrite && $o->status === 'checked_in'): ?>
@@ -66,7 +69,10 @@ $statusLabels = HotelOrder::statusLabels();
     <input type="hidden" name="order_id" id="chg_oid" />
     <input type="hidden" name="from_segment_id" id="chg_sid" />
     <div class="fgroup"><label>原房间</label><input id="chg_from_no" readonly /></div>
-    <div class="fgroup"><label>目标新房间 ID（请先查房态或可用房）</label><input type="number" name="to_room_id" id="chg_to_rid" required placeholder="输入新房间 ID" /></div>
+      <div class="fgroup"><label>目标空净房 · 确认时复核住期</label><select name="to_room_id" id="chg_to_rid" required><option value="">选择房号</option>
+      <?php foreach(HotelRoom::model()->with('roomType')->findAll(['condition'=>"t.is_enabled=1 AND t.current_status='vacant' AND t.care_status<>'dirty'",'order'=>'t.room_no']) as $room): ?>
+        <option value="<?= $room->id ?>"><?= CHtml::encode($room->building.' '.$room->room_no.' · '.$room->roomType->type_name.' ¥'.$room->roomType->base_price) ?></option>
+      <?php endforeach; ?></select></div>
     <div class="fgroup"><label>生效营业日</label><input type="date" name="effective_date" id="chg_eff" value="<?php echo CHtml::encode($openDate); ?>" required /></div>
     <div class="fgroup"><label>换房原因</label><input name="change_reason" id="chg_reason" value="客人申请换房" required /></div>
     <div class="fgroup" style="justify-content:flex-end">
@@ -79,39 +85,6 @@ $statusLabels = HotelOrder::statusLabels();
   <div id="chgPreviewBox" style="margin-top:10px;font-size:13px;color:var(--muted)"></div>
 </div>
 <?php endif; ?>
-
-<div class="panel scroll">
-  <div class="phead">
-    <h2>2. 历史住客与订单追溯（证件默认脱敏，换房不重复计次）</h2>
-    <form method="get" class="row">
-      <input type="hidden" name="r" value="hotelStay/index" />
-      <input name="q" value="<?php echo CHtml::encode($q); ?>" placeholder="订单号 / 姓名 / 手机号" style="border:1px solid var(--marble);border-radius:4px;padding:5px 10px" />
-      <input type="date" name="start_date" value="<?php echo CHtml::encode($startDate); ?>" />
-      <input type="date" name="end_date" value="<?php echo CHtml::encode($endDate); ?>" />
-      <button type="submit" class="btn btn-ghost btn-sm">查询</button>
-    </form>
-  </div>
-  <?php if (empty($history)): ?>
-    <div class="empty">暂无历史住客记录</div>
-  <?php else: ?>
-    <table class="tbl">
-      <thead><tr><th>订单号</th><th>联系人</th><th>入离日期</th><th>房号轨迹</th><th>住客（脱敏）</th><th>应收合计</th><th>状态</th></tr></thead>
-      <tbody>
-        <?php foreach ($history as $h): ?>
-          <tr>
-            <td><b><?php echo CHtml::encode($h['order_no']); ?></b></td>
-            <td><?php echo CHtml::encode($h['contact_name'] . ' / ' . $h['contact_phone']); ?></td>
-            <td><?php echo CHtml::encode($h['planned_checkin_date'] . ' — ' . $h['planned_checkout_date']); ?></td>
-            <td><?php echo CHtml::encode($h['rooms_trace'] ?: '-'); ?></td>
-            <td><?php echo CHtml::encode($h['guests_masked'] ?: '-'); ?></td>
-            <td class="serif">¥<?php echo CHtml::encode($h['total_receivable']); ?></td>
-            <td><?php echo CHtml::encode($statusLabels[$h['order_status']] ?? $h['order_status']); ?></td>
-          </tr>
-        <?php endforeach; ?>
-      </tbody>
-    </table>
-  <?php endif; ?>
-</div>
 
 <script>
 document.querySelectorAll('.js-decrypt').forEach(function(btn){
@@ -126,6 +99,7 @@ document.querySelectorAll('.js-decrypt').forEach(function(btn){
 document.querySelectorAll('.js-open-chg').forEach(function(btn){
   btn.addEventListener('click', function(){
     document.getElementById('changeRoomPanel').style.display = 'block';
+    document.getElementById('changeRoomPanel').scrollIntoView({block:'center'});
     document.getElementById('chg_oid').value = btn.getAttribute('data-oid');
     document.getElementById('chg_sid').value = btn.getAttribute('data-sid');
     document.getElementById('chg_from_no').value = btn.getAttribute('data-rno');
@@ -143,24 +117,15 @@ if (btnPrev) {
     fetch(url, {headers:{'Accept':'application/json'}}).then(function(r){return r.json();}).then(function(res){
       if (!res.success) { HotelApp.showNotice(stayNotice, false, res.message); return; }
       var d = res.data;
-      chgPreviewBox.innerHTML = '剩余 ' + d.remaining_nights + ' 晚：原房 ' + d.old_room_no + ' 应收 ¥' + d.old_remaining_receivable +
+      chgPreviewBox.textContent = '剩余 ' + d.remaining_nights + ' 晚：原房 ' + d.old_room_no + ' 应收 ¥' + d.old_remaining_receivable +
         ' → 新房 ' + d.new_room_no + ' 应收 ¥' + d.new_remaining_receivable + '（差额：¥' + d.difference + '）';
     });
   });
 }
 
-var chgForm = document.getElementById('chgForm');
-if (chgForm) {
-  chgForm.addEventListener('submit', function(e){
-    e.preventDefault();
-    var p = {};
-    new FormData(chgForm).forEach(function(v,k){p[k]=v;});
-    HotelApp.postJson('<?php echo $this->createUrl('hotelStay/changeRoom'); ?>', p, {
-      button: chgForm.querySelector('button[type="submit"]'),
-      notice: document.getElementById('stayNotice')
-    }).then(function(){ setTimeout(function(){ location.reload(); }, 600); }).catch(function(){});
-  });
-}
+HotelApp.bindJsonForm(document.getElementById('chgForm'), '<?= $this->createUrl('hotelStay/changeRoom') ?>', {
+  notice: document.getElementById('stayNotice'), delay: 600
+});
 
 document.querySelectorAll('.js-extend').forEach(function(btn){
   btn.addEventListener('click', function(){

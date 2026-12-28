@@ -3,8 +3,9 @@
  * 酒店员工后台控制器基类
  * 严格隔离旧版 BaseController 模拟登录逻辑；统一强制登录、角色权限与 POST CSRF 校验。
  */
-class HotelBaseController extends CController
+class HotelBaseController extends HotelHttpController
 {
+    protected const READ_ACTIONS = ['index','login','available','preview','previewchangeroom','checkin','exportcsv','print','logs','preferences','history'];
     public $layout = '//layouts/hotel';
     public $pageEyebrow = 'HMS';
     public $pageTitle = '酒店管理系统';
@@ -22,28 +23,9 @@ class HotelBaseController extends CController
 
     protected function beforeAction($action)
     {
-        $actionId = $action->getId();
-        if (!in_array($actionId, $this->publicActions(), true)) {
-            $this->currentStaff = HotelAuth::currentStaff();
-            if (!$this->currentStaff) {
-                $this->handleUnauthenticated();
-                return false;
-            }
-        } else {
-            $this->currentStaff = HotelAuth::currentStaff();
-        }
-
-        $reads = explode(',', 'index,login,available,preview,previewchangeroom,checkin,exportcsv,print,logs,preferences');
-        if (!Yii::app()->request->getIsPostRequest() && !in_array(strtolower($action->getId()), $reads, true)) {
-            $this->renderJsonError('此操作必须使用 POST 请求', 405);
-            return false;
-        }
-        if (Yii::app()->request->getIsPostRequest()) {
-            $token = $this->extractCsrfToken();
-            if (!HotelAuth::verifyCsrf($token)) {
-                $this->handleInvalidCsrf();
-                return false;
-            }
+        $this->currentStaff = HotelAuth::currentStaff();
+        if (!$this->currentStaff && !in_array($action->getId(), $this->publicActions(), true)) {
+            return $this->requireLogin('hotelAuth/login', '未登录或登录已失效，请重新登录');
         }
         return parent::beforeAction($action);
     }
@@ -58,54 +40,16 @@ class HotelBaseController extends CController
         }
     }
 
-    protected function isJsonOrAjax()
+    /** 只处理员工接口的权限、请求和响应；事务及业务校验留在服务层。 */
+    protected function runStaffAction($permission, callable $operation, $message = '操作成功', $status = 200)
     {
-        if (Yii::app()->request->getIsAjaxRequest()) {
-            return true;
+        $staff = $this->requirePerm($permission);
+        try {
+            $result = $operation($this->getRequestPayload(), $staff->id);
+            $this->renderJsonSuccess($result, $message, $status);
+        } catch (Exception $e) {
+            $this->respondException($e);
         }
-        $accept = isset($_SERVER['HTTP_ACCEPT']) ? $_SERVER['HTTP_ACCEPT'] : '';
-        $ct = isset($_SERVER['CONTENT_TYPE']) ? $_SERVER['CONTENT_TYPE'] : '';
-        return stripos($accept, 'application/json') !== false || stripos($ct, 'application/json') !== false;
-    }
-
-    protected function getRequestPayload()
-    {
-        $ct = isset($_SERVER['CONTENT_TYPE']) ? $_SERVER['CONTENT_TYPE'] : '';
-        if (stripos($ct, 'application/json') !== false) {
-            $raw = file_get_contents('php://input');
-            $decoded = json_decode($raw, true);
-            return is_array($decoded) ? $decoded : array();
-        }
-        return $_POST;
-    }
-
-    protected function extractCsrfToken()
-    {
-        if (!empty($_SERVER['HTTP_X_CSRF_TOKEN'])) {
-            return $_SERVER['HTTP_X_CSRF_TOKEN'];
-        }
-        $payload = $this->getRequestPayload();
-        return isset($payload['_csrf']) ? $payload['_csrf'] : (isset($_POST['_csrf']) ? $_POST['_csrf'] : '');
-    }
-
-    protected function renderJsonSuccess($data = null, $message = '操作成功', $status = 200)
-    {
-        $this->sendJson((int)$status, array(
-            'success' => true,
-            'message' => $message,
-            'data' => $data,
-            'errors' => array(),
-        ));
-    }
-
-    protected function renderJsonError($message, $status = 422, $errors = array(), $data = null)
-    {
-        $this->sendJson((int)$status, array(
-            'success' => false,
-            'message' => $message,
-            'data' => $data,
-            'errors' => $errors,
-        ));
     }
 
     protected function respondException(Exception $e)
@@ -121,31 +65,8 @@ class HotelBaseController extends CController
         $this->render('//hotel/error', array('status' => $status, 'message' => $e->getMessage()));
     }
 
-    private function handleUnauthenticated()
+    protected function handleInvalidCsrf()
     {
-        if ($this->isJsonOrAjax() || Yii::app()->request->getIsPostRequest()) {
-            $this->renderJsonError('未登录或登录已失效，请重新登录', 401);
-        } else {
-            $this->redirect(array('hotelAuth/login'));
-        }
-    }
-
-    private function handleInvalidCsrf()
-    {
-        if ($this->isJsonOrAjax()) {
-            $this->renderJsonError('CSRF 安全校验失败，请刷新页面后重试', 403);
-        } else {
-            http_response_code(403);
-            $this->render('//hotel/error', array('status' => 403, 'message' => 'CSRF 安全校验失败，请刷新页面后重试'));
-        }
-    }
-
-    private function sendJson($status, array $body)
-    {
-        if (!headers_sent()) {
-            http_response_code($status);
-            header('Content-Type: application/json; charset=UTF-8');
-        }
-        echo json_encode($body, JSON_UNESCAPED_UNICODE);
+        $this->respondException(new HotelException('CSRF 安全校验失败，请刷新页面后重试', 403));
     }
 }

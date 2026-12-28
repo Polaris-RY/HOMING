@@ -4,7 +4,7 @@
  */
 class HotelReservationController extends HotelBaseController
 {
-    public function actionIndex($status = '', $q = '')
+    public function actionIndex($status = '', $q = '', $page = 1)
     {
         $staff = $this->requirePerm('reservation.view');
         $this->pageTitle = '预订管理';
@@ -19,38 +19,33 @@ class HotelReservationController extends HotelBaseController
             $where[] = 'o.status = :st';
             $params[':st'] = $status;
         }
-        if (trim((string)$q) !== '') {
-            $where[] = '(o.order_no LIKE :q OR o.contact_name LIKE :q OR o.contact_phone LIKE :q OR o.group_name LIKE :q)';
-            $params[':q'] = '%' . trim((string)$q) . '%';
+        $q = HotelSearch::keyword($q);
+        if ($q !== '') {
+            $where[] = HotelSearch::orderCondition();
+            $params[':kw'] = HotelSearch::like($q);
         }
-        $orders = Yii::app()->db->createCommand(
-            "SELECT o.*, m.member_no, u.real_name AS butler_name,
+        $paging = HotelSearch::page($page);
+        $orders = HotelSearch::queryPage(
+            "SELECT o.*, m.member_no,
                     (SELECT COALESCE(SUM(p.amount * CASE WHEN p.direction='receipt' THEN 1 ELSE -1 END), 0)
                      FROM payments p WHERE p.order_id = o.id) AS net_received
              FROM orders o
              LEFT JOIN members m ON m.id = o.member_id
-             LEFT JOIN users u ON u.id = o.butler_id
              WHERE " . implode(' AND ', $where) . "
-             ORDER BY o.id DESC LIMIT 100"
-        )->queryAll(true, $params);
-
-        foreach ($orders as &$ord) {
-            $ord['segments'] = Yii::app()->db->createCommand(
-                "SELECT * FROM order_rooms WHERE order_id=:oid ORDER BY id ASC"
-            )->queryAll(true, array(':oid' => $ord['id']));
-        }
+             ORDER BY o.id DESC", $params, $paging);
+        $segments = ReservationService::segmentsByOrder(array_column($orders,'id'));
+        foreach ($orders as &$ord) { $ord['segments'] = $segments[$ord['id']] ?? []; }
         unset($ord);
 
         $roomTypes = HotelRoomType::model()->findAll("status='active' ORDER BY id ASC");
         $members = HotelMember::model()->findAll("status='active' ORDER BY id ASC");
-        $butlers = HotelUser::model()->findAll("status='active' ORDER BY id ASC");
 
         $this->render('index', array(
             'staff' => $staff,
             'orders' => $orders,
+            'paging'=>$paging,
             'roomTypes' => $roomTypes,
             'members' => $members,
-            'butlers' => $butlers,
             'openDate' => $openDate,
             'statusFilter' => $status,
             'queryText' => $q,
@@ -61,13 +56,21 @@ class HotelReservationController extends HotelBaseController
     {
         $this->requirePerm('reservation.view');
         try {
+            $checkin = trim((string)$checkin);
+            $checkout = trim((string)$checkout);
+            RoomTypeInventoryService::validateDates($checkin, $checkout);
+            if ($checkin < HotelDate::getOpenBusinessDate()) {
+                throw new HotelException('不能预订已关闭营业日', 422);
+            }
             $rooms = RoomAvailabilityService::findAvailableRooms(
-                trim((string)$checkin),
-                trim((string)$checkout),
+                $checkin,
+                $checkout,
                 $room_type_id !== '' ? (int)$room_type_id : null
             );
+            // 未分房的订单也占用房型名额；可选房号数不等同于可预订间数。
+            $types = RoomTypeInventoryService::quotes(array_column($rooms,'room_type_id'), $checkin, $checkout);
             $nights = HotelDate::nightsBetween($checkin, $checkout);
-            $this->renderJsonSuccess(array('nights' => $nights, 'rooms' => $rooms), '查询成功');
+            $this->renderJsonSuccess(['nights'=>$nights, 'rooms'=>$rooms, 'room_types'=>$types], '查询成功');
         } catch (Exception $e) {
             $this->respondException($e);
         }
@@ -75,30 +78,14 @@ class HotelReservationController extends HotelBaseController
 
     public function actionCreate()
     {
-        $staff = $this->requirePerm('reservation.write');
-        $p = $this->getRequestPayload();
-        try {
-            $res = ReservationService::createReservation($p, 'staff', $staff->id);
-            $this->renderJsonSuccess($res, '预订创建成功', 201);
-        } catch (Exception $e) {
-            $this->respondException($e);
-        }
+        $this->runStaffAction('reservation.write', static fn($p,$id) =>
+            ReservationService::createReservation($p, 'staff', $id), '预订创建成功', 201);
     }
 
     public function actionCancel()
     {
-        $staff = $this->requirePerm('reservation.write');
-        $p = $this->getRequestPayload();
-        try {
-            $res = ReservationService::cancelReservation(
-                (int)($p['order_id'] ?? 0),
-                $p['cancel_reason'] ?? '',
-                'staff',
-                $staff->id
-            );
-            $this->renderJsonSuccess($res, '订单已取消');
-        } catch (Exception $e) {
-            $this->respondException($e);
-        }
+        $this->runStaffAction('reservation.write', static fn($p,$id) => ReservationService::cancelReservation(
+            (int)($p['order_id'] ?? 0), $p['cancel_reason'] ?? '', 'staff', $id
+        ), '订单已取消');
     }
 }

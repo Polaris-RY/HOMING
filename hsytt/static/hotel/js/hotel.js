@@ -38,60 +38,76 @@
     });
   }
 
-  /**
-   * 统一 POST JSON 请求：附带 CSRF、幂等 request_key（重试沿用同一 key），并防重提交
-   */
-  function postJson(url, payload, opts) {
-    opts = opts || {};
-    var btn = opts.button || null;
-    var notice = opts.notice || null;
-    var form = opts.form || null;
-    if (btn) btn.disabled = true;
+  /** JSON 提交共用 CSRF、按钮状态和错误提示；业务传入的请求标识优先。 */
+  async function postJson(url, payload, opts = {}) {
+    const {button, notice, form} = opts;
+    if (button) button.disabled = true;
     clearFieldErrors(form);
 
     if (!payload.request_key && !payload.settle_request_key) {
       payload.request_key = newRequestKey(opts.keyPrefix || 'act');
     }
 
-    return fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'X-CSRF-Token': getCsrfToken()
-      },
-      body: JSON.stringify(payload)
-    })
-      .then(function (resp) {
-        return resp.json().then(function (body) {
-          return { status: resp.status, body: body };
-        });
-      })
-      .then(function (res) {
-        if (btn) btn.disabled = false;
-        if (res.body && res.body.success) {
-          if (notice) showNotice(notice, true, res.body.message || '操作成功');
-          return res.body;
-        }
-        var errMsg = (res.body && res.body.message) ? res.body.message : '操作失败';
-        if (notice) showNotice(notice, false, errMsg);
-        if (res.body && res.body.errors) {
-          applyFieldErrors(form, res.body.errors);
-        }
-        throw res.body;
-      })
-      .catch(function (err) {
-        if (btn) btn.disabled = false;
-        if (err && typeof err.success === 'boolean') throw err;
-        if (notice) showNotice(notice, false, '网络通信异常，可保持原提交重试（不重复扣款或建单）');
-        throw err;
+    let result;
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json', Accept:'application/json', 'X-CSRF-Token':getCsrfToken()},
+        body: JSON.stringify(payload)
       });
+      result = await response.json();
+    } catch (error) {
+      showNotice(notice, false, '网络通信异常，可保持原提交重试（不重复扣款或建单）');
+      throw error;
+    } finally {
+      if (button) button.disabled = false;
+    }
+    if (!result || !result.success) {
+      showNotice(notice, false, result && result.message || '操作失败');
+      applyFieldErrors(form, result && result.errors);
+      throw result;
+    }
+    showNotice(notice, true, result.message || '操作成功');
+    return result;
+  }
+
+  // 单值表单通用流程；多房间、同住人和文件上传保留各自的组装方式。
+  function bindJsonForm(form, url, options = {}) {
+    if (!form) return;
+    const {notice, keyPrefix, confirm, onSuccess, delay = 500} = options;
+    let requestKey;
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = event.submitter || form.querySelector('button[type=submit]');
+      if (button && button.disabled) return;
+      const payload = Object.fromEntries(new FormData(form));
+      if (confirm && !confirm(payload)) return;
+      if (keyPrefix) {
+        requestKey = requestKey || newRequestKey(keyPrefix);
+        payload.request_key = requestKey;
+      }
+      let result;
+      try {
+        result = await postJson(url, payload, {form, button, notice});
+      } catch (error) {
+        // 只有服务端明确拒绝才更换标识；网络中断后重试复用同一标识。
+        if (error && error.success === false && error.message && !error.message.includes('重复请求')) requestKey = null;
+        return;
+      }
+      requestKey = null;
+      if (onSuccess) onSuccess(result);
+      else {
+        if (button) button.disabled = true;
+        setTimeout(() => window.location.reload(), delay);
+      }
+    });
   }
 
   window.HotelApp = {
     getCsrfToken: getCsrfToken,
     newRequestKey: newRequestKey,
     showNotice: showNotice,
+    bindJsonForm: bindJsonForm,
     postJson: postJson
   };
 })(window, document);

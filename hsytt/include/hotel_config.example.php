@@ -4,7 +4,7 @@
  * 首次运行 php hsytt/database/configure.php 生成本地配置，或通过环境变量覆盖。
  */
 return array(
-    'env' => getenv('HOTEL_ENV') ?: 'dev', // dev | test | prod
+    'env' => getenv('HOTEL_ENV') ?: 'dev', // dev | demo | test
     'db' => array(
         'host' => getenv('HOTEL_DB_HOST') ?: '127.0.0.1',
         'port' => getenv('HOTEL_DB_PORT') ?: '3306',

@@ -28,7 +28,6 @@ class HotelOrder extends HotelBaseModel
         return array(
             'member' => array(self::BELONGS_TO, 'HotelMember', 'member_id'),
             'customerAccount' => array(self::BELONGS_TO, 'HotelCustomerAccount', 'customer_account_id'),
-            'butler' => array(self::BELONGS_TO, 'HotelUser', 'butler_id'),
             'segments' => array(self::HAS_MANY, 'HotelOrderRoom', 'order_id', 'order' => 'segments.id ASC'),
             'expenses' => array(self::HAS_MANY, 'HotelExpenseItem', 'order_id', 'order' => 'expenses.id ASC'),
             'payments' => array(self::HAS_MANY, 'HotelPayment', 'order_id', 'order' => 'payments.id ASC'),
@@ -51,7 +50,7 @@ class HotelOrder extends HotelBaseModel
             array('status', 'in', 'range' => array(self::STATUS_RESERVED, self::STATUS_CHECKED_IN, self::STATUS_CHECKED_OUT, self::STATUS_CANCELLED)),
             array('source', 'in', 'range' => array(self::SOURCE_FRONTDESK, self::SOURCE_PHONE, self::SOURCE_ONLINE)),
             array('order_no, request_key', 'unique'),
-            array('member_id, member_level_snapshot, customer_account_id, butler_id, actual_checkin_at, actual_checkout_at, cancelled_at, created_by, updated_by', 'safe'),
+            array('member_id, member_level_snapshot, customer_account_id, actual_checkin_at, actual_checkout_at, cancelled_at, created_by, updated_by', 'safe'),
         );
     }
 

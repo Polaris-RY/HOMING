@@ -1,0 +1,95 @@
+/* 前台按房型查余量、按具体房号预订。 */
+#resForm {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) clamp(320px,32%,400px);
+  gap:16px;
+  align-items:start;
+  scroll-margin-top:16px;
+}
+#resForm .fgroup {min-width:0;color:#4e5c53;font-size:13px}
+#resForm input,#resForm select {width:100%;min-width:0;font-size:14px;color:var(--espresso)}
+#resForm .trace-link,#orderList .trace-link {font-size:13px}
+.res-picker {container:picker / inline-size}
+.res-dates,.res-filter,.res-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.res-dates {grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end}
+.res-dates .btn {min-height:38px}
+.res-filter {margin-top:12px}
+.res-filter input,.res-filter select {padding:7px 10px;border:1px solid #d7dbd5;background:#fff;border-radius:6px;min-height:38px}
+.res-guide,.res-total,.res-type-head {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.res-guide {margin:14px 0 10px;font-size:13px;color:var(--muted)}
+#resAvailability:not(:empty) {padding:20px 12px;text-align:center;background:#f6f6f1;color:var(--muted);border-radius:8px}
+#availRoomsBox {
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,248px),1fr));
+  gap:12px;
+  padding:2px 6px 2px 2px;
+  max-height:clamp(340px,54dvh,720px);
+  overflow:auto;
+  scrollbar-width:thin;
+  scrollbar-color:#9cad9f #f5f6f2;
+}
+.res-type {display:flex;flex-direction:column;padding:12px;border:1px solid #dce2dc;border-radius:10px;background:#fcfdfb;overflow-wrap:anywhere}
+.res-type.has-selection {border-color:var(--sage);background:#f2f8f4}
+.res-type-head {justify-content:flex-start}
+.res-type-head svg {color:var(--sage)}
+.res-type-head h3 {font-size:15px;font-weight:600}
+.res-rate {margin-left:auto;font-weight:600;font-size:13px;color:var(--gold)}
+.res-beds,.res-quota,.res-summary small {font-size:12px;color:var(--muted)}
+.res-beds {margin:5px 0 12px}
+.res-quota {margin-top:auto;padding-top:10px}
+.has-selection .res-quota {color:var(--sage);font-weight:600}
+.res-numbers {display:grid;grid-template-columns:repeat(auto-fill,minmax(68px,1fr));gap:6px}
+.res-numbers button {
+  position:relative;
+  display:grid;
+  align-content:center;
+  min-height:54px;
+  padding:6px 3px;
+  background:#fff;
+  border:1px solid #c4d5ca;
+  border-radius:7px;
+  color:#234c3d;
+  line-height:1.4;
+}
+.res-numbers strong {font-size:18px;font-weight:600}
+.res-numbers small {font-size:11px}
+.res-numbers button:hover:enabled {border-color:var(--sage);box-shadow:inset 0 0 0 1px var(--sage)}
+.res-numbers button[aria-pressed=true] {background:var(--brand-green);border-color:var(--brand-green);color:white}
+.res-numbers button[aria-pressed=true]::after {content:'✓';position:absolute;top:2px;right:4px;font-size:12px;color:#f2d59f}
+.res-numbers button:disabled {background:#eee;color:#787f79;border-color:transparent;cursor:not-allowed}
+.res-details {border-top:3px solid var(--gold)}
+.res-summary {background:#f2f6f2;border-radius:8px;padding:12px 14px;margin-bottom:16px}
+#resSelected {display:flex;gap:6px;flex-wrap:wrap;max-height:120px;overflow:auto;color:var(--muted);font-size:13px}
+#resSelected button {padding:5px 10px;background:white;border:1px solid #c4d5ca;border-radius:6px;color:var(--sage);overflow-wrap:anywhere}
+#resSelected button:hover {border-color:var(--danger);color:var(--danger)}
+.res-total {margin:8px 0 2px}
+#resTotal {font-size:22px;color:var(--brand-green)}
+.res-wide {grid-column:1/-1}
+#resCreateNotice:not(:empty) {margin-top:12px}
+.res-details button[type=submit] {margin-top:16px;width:100%;min-height:44px;font-size:15px}
+#resJump {display:none}
+@container workspace (max-width:900px) {
+  #resForm {grid-template-columns:minmax(0,1fr)}
+  #resJump {display:flex;margin-top:12px;min-height:44px}
+  .res-fields {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .res-wide {grid-column:span 2}
+  #resGroupField {grid-column:1/-1}
+}
+@container workspace (max-width:640px) {
+  .res-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #resForm input,#resForm select {font-size:16px;min-height:42px}
+}
+@container workspace (max-width:400px) {
+  #resForm .res-dates input {padding-inline:4px}
+  #resForm .res-filter input,#resForm .res-filter select {padding-inline:6px}
+}
+@container picker (max-width:475px) {
+  .res-dates,.res-filter {gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .res-dates .btn {grid-column:1/-1;min-height:36px;padding:6px}
+  .res-type {padding:10px}
+  #availRoomsBox {max-height:clamp(286px,48dvh,480px)}
+}
+@container picker (max-width:309px) {
+  .res-dates {grid-template-columns:minmax(0,1fr)}
+  .res-dates .fgroup {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center}
+}

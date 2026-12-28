@@ -4,7 +4,7 @@
  */
 class HotelCheckoutController extends HotelBaseController
 {
-    public function actionIndex($order_id = 0)
+    public function actionIndex($order_id = 0, $q = '', $page = 1)
     {
         $staff = $this->requirePerm('billing.view');
         $this->pageTitle = '退房结账';
@@ -12,9 +12,13 @@ class HotelCheckoutController extends HotelBaseController
         $checkedInOrders = HotelOrder::model()->with('segments')->findAll(array(
             'condition'=>"t.status='checked_in'", 'order'=>'t.id DESC',
         ));
-        $settledBills = HotelBill::model()->with('order')->findAll(array(
-            'condition'=>"t.status='settled'", 'order'=>'t.settled_at DESC', 'limit'=>30,
-        ));
+        $q = HotelSearch::keyword($q);
+        $paging = HotelSearch::page($page);
+        $settledBills = HotelSearch::modelPage(HotelBill::model()->with('order'), [
+            'condition'=>"t.status='settled'" . ($q==='' ? '' : ' AND EXISTS (SELECT 1 FROM orders o WHERE o.id=t.order_id AND '.HotelSearch::orderCondition().')'),
+            'params'=>$q===''?[]:[':kw'=>HotelSearch::like($q)],
+            'order'=>'t.settled_at DESC,t.id DESC',
+        ], $paging);
 
         $preview = null;
         $targetOrderId = (int)$order_id;
@@ -34,6 +38,7 @@ class HotelCheckoutController extends HotelBaseController
             'staff' => $staff,
             'checkedInOrders' => $checkedInOrders,
             'settledBills' => $settledBills,
+            'paging'=>$paging, 'q'=>$q, 'orderId'=>$targetOrderId,
             'members' => $preview && HotelAuth::can('stay.write', $staff)
                 ? HotelMember::model()->findAll(array('condition'=>"status='active'", 'order'=>'member_no')) : array(),
             'preview' => $preview,
@@ -50,6 +55,7 @@ class HotelCheckoutController extends HotelBaseController
                 'bill_no' => $bill ? $bill->bill_no : null,
                 'bill_status' => $bill ? $bill->status : null,
                 'pending_room_charges' => $preview['pending_room_charges'],
+                'room_nights' => $preview['room_nights'],
                 'unresolved_services' => $preview['unresolved_services'],
                 'expense_summary' => $preview['expense_summary'],
                 'payment_summary' => $preview['payment_summary'],
@@ -65,7 +71,7 @@ class HotelCheckoutController extends HotelBaseController
         $staff = $this->requirePerm('checkout.write');
         $p = $this->getRequestPayload();
         try {
-            $rk = trim((string)($p['settle_request_key'] ?? ($p['request_key'] ?? '')));
+            $rk = trim($p['settle_request_key'] ?? $p['request_key'] ?? '');
             $res = CheckoutService::settleCheckout(
                 (int)($p['order_id'] ?? 0),
                 $rk,
@@ -76,6 +82,20 @@ class HotelCheckoutController extends HotelBaseController
         } catch (Exception $e) {
             $this->respondException($e);
         }
+    }
+
+    public function actionStageSettle()
+    {
+        $staff=$this->requirePerm('checkout.write');
+        $p=$this->getRequestPayload();
+        try {
+            $orderId=(int)($p['order_id']??0);
+            $due=PaymentService::stageDue($orderId);
+            if(HotelMoney::cmp($due,'0')<=0) throw new HotelException('当前没有可结算的未收费用',409);
+            $res=PaymentService::recordPayment(['request_key'=>$p['request_key']??'','order_id'=>$orderId,'direction'=>'receipt',
+                'purpose'=>'settlement','amount'=>$due,'method'=>$p['method']??'cash','stage'=>1],$staff->id);
+            $this->renderJsonSuccess($res,'住中结账完成，客人继续入住');
+        }catch(Exception $e){$this->respondException($e);}
     }
 
     public function actionPrint($order_id = 0)

@@ -1,115 +1,147 @@
-<div class="topbar">
-  <div>
-    <div class="eyebrow">Room Status · <?php echo CHtml::encode($openDate); ?></div>
-    <h1>实时房态总览</h1>
-  </div>
-  <div class="row">
-    <a href="<?php echo $this->createUrl('hotelRoomStatus/index'); ?>" class="btn <?php echo $selectedFloor === '' ? 'btn-dark' : 'btn-ghost'; ?> btn-sm">全部楼层</a>
-    <?php foreach ($floors as $fl): ?>
-      <a href="<?php echo $this->createUrl('hotelRoomStatus/index', array('floor' => $fl)); ?>" class="btn <?php echo $selectedFloor === (string)$fl ? 'btn-dark' : 'btn-ghost'; ?> btn-sm"><?php echo CHtml::encode($fl); ?> 层</a>
-    <?php endforeach; ?>
-  </div>
-</div>
-
+<?php
+$desk = HotelAuth::can('stay.write',$staff);
+$showOrders = HotelAuth::can('stay.view',$staff);
+$canMaintain = HotelAuth::can('room_status.maintain',$staff);
+$labels = HotelRoom::PMS_LABELS;
+$counts = [];
+foreach ($rooms as $i=>$room) {
+    $state = HotelRoom::pmsCode($room);
+    $counts[$state] = ($counts[$state] ?? 0)+1;
+    $rooms[$i]['state']=$state;
+}
+$filters = ['building'=>['楼栋',array_unique(array_column($rooms,'building'))], 'floor'=>['楼层',$floors],
+    'type'=>['房型',array_unique(array_column($rooms,'type_name'))]];
+if ($showOrders) { $filters['source']=['客源',['个人','团体']]; }
+$filters['tag']=['标签',$showOrders ? ['维修','欠费','已查房 OK'] : ['维修','已查房 OK']];
+?>
+<header class="topbar"><div><div class="eyebrow">Rooms · <?= $openDate ?></div><h1>实时房态</h1></div>
+<div class="row"><button type="button" class="btn btn-ghost" onclick="location.reload()">刷新房态</button>
+<?php if ($desk): ?><a class="btn btn-primary" href="<?= $this->createUrl('hotelReservation/index',['status'=>'today']) ?>">今日到店 · 新建预订</a><?php endif; ?></div></header>
 <div id="roomStatusNotice"></div>
-
-<div class="panel">
-  <div class="phead">
-    <h2>房间一览</h2>
-    <div class="legend">
-      <span><i class="dot s-occ"></i>在住</span>
-      <span><i class="dot s-vac"></i>空净</span>
-      <span><i class="dot s-arr"></i>空净且今日预抵</span>
-      <span><i class="dot s-dirty"></i>待清洁</span>
-      <span><i class="dot s-ooo"></i>维修</span>
+<form class="panel" id="roomFilters">
+  <div class="row state-pills">
+  <?php foreach ([''=>'全部']+$labels as $code=>$label): ?>
+    <button type="button" class="btn btn-ghost btn-sm" data-state="<?= $code ?>" aria-pressed="<?= $code===''?'true':'false' ?>"><?= $code ?: '全部' ?> · <?= $code==='' ? count($rooms) : ($counts[$code] ?? 0) ?></button>
+  <?php endforeach; ?>
+  <input name="keyword" type="search" aria-label="快速筛选" placeholder="房号 / 房型 / 代码">
+  <button type="button" class="btn btn-ghost btn-sm" id="moreFilters">更多筛选</button>
+  <button type="button" id="clearBoard" class="btn btn-ghost btn-sm">重置</button>
+  <small id="roomCount" role="status"></small>
+  </div>
+  <dialog id="filterDialog"><h2>更多筛选</h2>
+  <div class="board-filters">
+  <?php foreach ($filters as $key=>[$label,$values]): ?>
+    <label class="fgroup"><?= $label ?><select name="<?= $key ?>"><option value="">全部</option>
+    <?php foreach ($values as $value): ?><option <?= $key==='floor' && (string)$value===$selectedFloor?'selected':'' ?>><?= CHtml::encode($value) ?></option><?php endforeach; ?>
+    </select></label>
+  <?php endforeach; ?>
+  </div>
+  <button type="button" class="btn btn-primary" id="applyFilters">查看结果</button></dialog>
+</form>
+<div class="board-rooms" id="boardSections" data-staff="<?= (int)$staff->id ?>-<?= CHtml::encode($staff->role) ?>">
+<?php foreach ($rooms as $r):
+    $short = HotelRoom::shortType($r['type_code'],$r['type_name']);
+    $status = $r['state'];
+    $checked = $status==='VC' && $r['care_status']==='inspected';
+    $tags = $r['repair'] ? ['维修'] : [];
+    if ($checked) { $tags[]='已查房 OK'; }
+    if ($showOrders && $r['due']>0) { $tags[]='欠费'; }
+    $source = $showOrders && $r['order_id'] ? ($r['order_type']==='group'?'团体':'个人') : '';
+    $oid = (int)$r['order_id']; ?>
+  <details class="room-tile" data-state="<?= CHtml::encode($status) ?>" data-type="<?= CHtml::encode($r['type_name']) ?>"
+    data-keyword="<?= CHtml::encode(implode(' ',[$r['room_no'],$short,$r['type_name'],$r['type_code'],$r['building'],$status,($checked?'OK':'')])) ?>" data-building="<?= CHtml::encode($r['building']) ?>"
+    data-floor="<?= CHtml::encode($r['floor'] ?: '其他') ?>" data-source="<?= $source ?>" data-tag="<?= implode(' ',$tags) ?>">
+    <summary><span><b><?= CHtml::encode($r['room_no']) ?></b><strong class="room-code"><?= $status ?></strong></span>
+      <span><?= CHtml::encode($short) ?><strong>¥<?= (float)$r['price'] ?></strong></span>
+      <span class="room-flags">
+      <?php if ($r['cleaning']==2): ?><em class="working">清扫中</em><?php endif; ?>
+      <?php if ($checked): ?><em class="inspected">OK</em><?php endif; ?>
+      <?php if ($r['repair'] && $status!=='OO'): ?><em>维修</em><?php endif; ?>
+      <?php if (in_array('欠费',$tags,true)): ?><em>欠费</em><?php endif; ?></span>
+    </summary>
+    <div class="tile-info">
+      <b><?= CHtml::encode($r['building'].' · '.$r['floor'].'F · '.$r['type_name']) ?></b><br><?= CHtml::encode($r['remark']) ?>
+      <?php if ($r['repair']): ?><p>工程 · <?= $r['repair']==2?'处理中':'待接单' ?></p><?php endif; ?>
+      <?php if ($r['cleaning']): ?><p>清扫 · <?= $r['cleaning']==2?'处理中':'待接单' ?></p><?php endif; ?>
+      <?php if ($showOrders && $r['next_day']): ?><p>下次占用 <?= $r['next_day'] ?></p><?php endif; ?>
+      <?php if ($showOrders && $oid): ?>
+        <p><?= $source ?> · <?= CHtml::encode($r['guest']) ?> · <?= $r['planned_checkout_date'] ?> 离店</p>
+        <?php if ($r['due']>0): ?><p>整单待收 ¥<?= $r['due'] ?></p><?php endif; ?>
+        <a href="<?= $this->createUrl('hotelStay/index',['stay_id'=>$oid]) ?>"><?= $desk?'换房 / 续住':'查看入住' ?></a>
+        <a href="<?= $this->createUrl('hotelCheckout/index',['order_id'=>$oid]) ?>"><?= $desk?'结账':'查看账单' ?></a>
+      <?php elseif ($desk && $status==='VC'): ?>
+        <?php if ($r['arrival']): ?>
+          <a href="<?= $this->createUrl('hotelStay/checkIn',['order_id'=>$r['arrival']]) ?>">办理预分房入住</a>
+        <?php else: foreach ($arrivals as $a): if ($a['room_type_id']!=$r['room_type_id']) continue; ?>
+          <a href="<?= $this->createUrl('hotelStay/checkIn',['order_id'=>$a['id'],'room'=>$r['id']]) ?>">入住 · <?= CHtml::encode($a['contact_name']) ?></a>
+        <?php endforeach; ?><a href="<?= $this->createUrl('hotelReservation/index',['room'=>$r['id'],'type'=>$r['room_type_id']]) ?>">预订此房</a><?php endif; ?>
+      <?php endif; ?>
+      <?php if ($canMaintain && $status==='VC' && !$checked): ?>
+        <button type="button" class="btn btn-ghost btn-sm" data-inspect="<?= (int)$r['id'] ?>">确认查房通过</button>
+      <?php endif; ?>
+      <?php if ($canMaintain && in_array($status,['VC','VD'],true)): ?>
+        <button class="btn btn-ghost btn-sm" data-maint="<?= (int)$r['id'] ?>">报修停用</button>
+      <?php endif; ?>
+      <?php if ($canMaintain && $status!=='OS' && !$r['cleaning']): ?>
+        <a href="<?= CHtml::encode($this->createUrl('hotelService/index',['room_id'=>$r['id']]).'#newService') ?>">登记清扫</a>
+      <?php endif; ?>
+      <?php if (HotelAuth::can('service.view',$staff) && ($r['cleaning'] || $r['repair'])): ?>
+        <a href="<?= CHtml::encode($this->createUrl('hotelService/index',['room_id'=>$r['id']]).'#serviceList') ?>"><?= $canMaintain?'处理工单':'查看工单' ?></a>
+      <?php endif; ?>
     </div>
-  </div>
-  <div class="row" id="roomFilters" style="margin-bottom:16px">
-    <?php foreach ([''=>'全部房态'] + HotelRoom::statusLabels() + ['disabled'=>'停用'] as $value=>$label): ?>
-      <button class="btn btn-ghost btn-sm" type="button" data-state="<?php echo $value; ?>" aria-pressed="<?php echo $value === '' ? 'true':'false'; ?>"><?php echo CHtml::encode($label); ?></button>
-    <?php endforeach; ?>
-    <label class="fgroup"><input id="roomSearch" type="search" aria-label="搜索房号或房型" placeholder="房号 / 房型 / 房名" /></label>
-    <span id="roomCount" role="status"></span>
-  </div>
-  <div class="rooms" id="roomGrid">
-    <?php
-    $clsMap = array('occupied' => 'occ', 'vacant' => 'vac', 'cleaning' => 'dirty', 'maintenance' => 'ooo');
-    $lblMap = HotelRoom::statusLabels();
-    foreach ($rooms as $r):
-      $fl = $r['floor'] ?: '其他';
-      if ($selectedFloor !== '' && $selectedFloor !== (string)$fl) {
-          continue;
-      }
-      $st = $r['current_status'];
-      $cls = isset($clsMap[$st]) ? $clsMap[$st] : 'vac';
-      $arrMark = ($st === 'vacant' && !empty($r['arriving_today_guest']));
-      if ($arrMark) {
-          $cls .= ' arr';
-      }
-      if ((int)$r['is_enabled'] !== 1) {
-          $cls .= ' disabled-room';
-      }
-    ?>
-      <div class="room <?php echo $cls; ?>" data-state="<?php echo (int)$r['is_enabled'] ? CHtml::encode($st) : 'disabled'; ?>">
-        <div style="font-size:11px;opacity:.85"><?php echo (int)$r['is_enabled'] === 1 ? ($staff->role === 'housekeeping' ? CHtml::encode($r['floor']) . ' 层' : '¥' . CHtml::encode($r['base_price'])) : '已停用'; ?></div>
-        <div class="no"><?php echo CHtml::encode($r['room_no']); ?></div>
-        <div class="ty"><?php echo CHtml::encode($r['type_name']); ?></div>
-        <?php if ($r['remark']): ?><div class="gs"><?php echo CHtml::encode($r['remark']); ?></div><?php endif; ?>
-        <div class="gs">
-          <?php if ($st === 'occupied'): ?>
-            在住<?php if (HotelAuth::can('stay.view', $staff)) echo ' · ' . CHtml::encode($r['active_guest']); ?>
-          <?php elseif ($arrMark): ?>
-            今日预抵<?php if (HotelAuth::can('stay.view', $staff)) echo ' · ' . CHtml::encode($r['arriving_today_guest']); ?>
-          <?php else: ?>
-            <?php echo CHtml::encode($lblMap[$st] ?? $st); ?>
-          <?php endif; ?>
-        </div>
-        <?php if ($st === 'occupied' && $r['active_order_id'] && HotelAuth::can('stay.write', $staff)): ?>
-          <div><a class="btn btn-ghost btn-sm" href="<?php echo $this->createUrl('hotelBilling/index',['order_id'=>$r['active_order_id']]); ?>">记账</a>
-          <a class="btn btn-ghost btn-sm" href="<?php echo $this->createUrl('hotelCheckout/index',['order_id'=>$r['active_order_id']]); ?>">退房</a></div>
-        <?php endif; ?>
-        <?php if (HotelAuth::can('room_status.maintain', $staff) && (int)$r['is_enabled'] === 1 && in_array($st, array('vacant', 'cleaning'), true)): ?>
-          <button class="btn btn-ghost btn-sm js-maint-btn" data-room-id="<?php echo (int)$r['id']; ?>" data-room-no="<?php echo CHtml::encode($r['room_no']); ?>" style="margin-top:6px;font-size:11px;padding:3px 8px">报修</button>
-        <?php endif; ?>
-      </div>
-    <?php endforeach; ?>
-  </div>
+  </details>
+<?php endforeach; ?>
 </div>
-
 <script>
-(function(){
-  const search = document.getElementById('roomSearch');
-  const filters = document.querySelectorAll('#roomFilters [data-state]');
-  let state = '';
-  function filter(){
-    let count = 0;
-    document.querySelectorAll('#roomGrid .room').forEach(function(room){
-      room.hidden = (state && room.dataset.state !== state) || !room.textContent.includes(search.value.trim());
-      if (!room.hidden) count++;
+(() => {
+  const form=document.querySelector('#roomFilters'), buttons=form.querySelectorAll('[data-state]');
+  let state='';
+  const dialog=document.querySelector('#filterDialog');
+  document.querySelector('#moreFilters').onclick=()=>dialog.showModal();
+  document.querySelector('#applyFilters').onclick=()=>dialog.close();
+  function refresh(){
+    const terms=Array.from(new FormData(form));
+    let count=0;
+    buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.state===state)));
+    document.querySelectorAll('.room-tile').forEach(tile=>{
+      tile.hidden=Boolean(state && tile.dataset.state!==state) || terms.some(([k,v])=>v &&
+        (k==='keyword'||k==='tag' ? !tile.dataset[k].toUpperCase().includes(v.trim().toUpperCase()) : tile.dataset[k]!==v));
+      if(!tile.hidden) count++;
     });
-    document.getElementById('roomCount').textContent = count ? count + ' 间' : '未找到匹配客房';
+    const n=terms.filter(([k,v])=>k!=='keyword' && v).length;
+    document.querySelector('#moreFilters').textContent='更多筛选'+(n?' · '+n:'');
+    document.querySelector('#roomCount').textContent=count ? '符合条件 '+count+' 间' : '没有匹配的房间';
   }
-  filters.forEach(btn => btn.onclick = function(){
-    state = btn.dataset.state;
-    filters.forEach(item => item.setAttribute('aria-pressed', item === btn));
-    filter();
+  buttons.forEach(b=>b.onclick=()=>{state=b.dataset.state;refresh();});
+  form.oninput=refresh; form.onsubmit=e=>e.preventDefault();
+  document.querySelector('#clearBoard').onclick=()=>{form.querySelectorAll('input,select').forEach(i=>i.value='');state='';refresh();};
+  refresh();
+  // 切回工作台时自动同步房态，仅替换看板，保留当前筛选。
+  document.addEventListener('visibilitychange',async()=>{
+    if(document.hidden) return;
+    try {
+      const response=await fetch(location.href,{cache:'no-store'});
+      if(!response.ok || response.redirected) return;
+      const page=new DOMParser().parseFromString(await response.text(),'text/html');
+      const fresh=page.querySelector('#boardSections');
+      if(!fresh || fresh.dataset.staff!==document.querySelector('#boardSections').dataset.staff) {location.reload();return;}
+      document.querySelector('#boardSections').replaceWith(fresh);
+      const updated=page.querySelectorAll('.state-pills button');
+      buttons.forEach((b,i)=>b.textContent=updated[i].textContent);
+      refresh();
+    } catch (_) { document.querySelector('#roomStatusNotice').textContent='房态同步失败，请刷新重试。'; }
   });
-  search.oninput = filter;
-  filter();
+  document.addEventListener('click',e=>{
+    const inspect=e.target.closest('[data-inspect]');
+    if(inspect){
+      HotelApp.postJson('<?= $this->createUrl('hotelRoomStatus/inspectRoom') ?>',{room_id:inspect.dataset.inspect},
+        {button:inspect,notice:document.getElementById('roomStatusNotice')}).then(()=>location.reload()).catch(()=>{});
+      return;
+    }
+    const button=e.target.closest('[data-maint]'); if(!button) return;
+    const description=prompt('停用维修原因'); if(!description?.trim()) return;
+    HotelApp.postJson('<?= $this->createUrl('hotelRoomStatus/setMaintenance') ?>',{room_id:button.dataset.maint,description},
+      {button,notice:document.getElementById('roomStatusNotice'),keyPrefix:'maint'}).then(()=>location.reload()).catch(()=>{});
+  });
 })();
-document.querySelectorAll('.js-maint-btn').forEach(function(btn){
-  btn.addEventListener('click', function(){
-    var roomNo = btn.getAttribute('data-room-no');
-    var desc = window.prompt('请输入房间 ' + roomNo + ' 的维修故障描述：', '设施检修');
-    if (!desc) return;
-    HotelApp.postJson('<?php echo $this->createUrl('hotelRoomStatus/setMaintenance'); ?>', {
-      room_id: btn.getAttribute('data-room-id'),
-      description: desc
-    }, {
-      button: btn,
-      notice: document.getElementById('roomStatusNotice'),
-      keyPrefix: 'maint'
-    }).then(function(){ location.reload(); }).catch(function(){});
-  });
-});
 </script>

@@ -5,7 +5,7 @@
  *   php hsytt/database/init_db.php --env=dev --opening [--previous-day]
  *   php hsytt/database/init_db.php --env=test --reset
  *
- * 安全保护: 严禁操作 hsyii 库；仅允许操作 hotel_management 或 hotel_management_test。
+ * 独立演示库：--env=demo；必须同时设置 HOTEL_ENV=demo。
  */
 if (PHP_SAPI !== 'cli') {
     exit("CLI only.\n");
@@ -27,8 +27,9 @@ foreach ($argv as $arg) {
 $dbCfg = $cfg['db'];
 $targetDb = ($env === 'test') ? $dbCfg['test_name'] : $dbCfg['name'];
 $opening = in_array('--opening', $argv, true);
-$allowed = array('dev'=>'hotel_management', 'test'=>'hotel_management_test');
+$allowed = array('dev'=>'hotel_management', 'test'=>'hotel_management_test', 'demo'=>'hotel_management_demo');
 if (($allowed[$env] ?? null) !== $targetDb || ($doReset && $env !== 'test')
+    || ($env === 'demo' && $cfg['env'] !== 'demo')
     || ($opening && ($env !== 'dev' || $cfg['env'] !== 'dev'))
     || (!$opening && in_array('--previous-day', $argv, true))) {
     fwrite(STDERR, "Refused: unsafe target database '{$targetDb}'.\n");
@@ -53,10 +54,11 @@ migrateHotelV2($pdo, $cfg['business']['initial_business_date']);
 echo "[OK] Schema applied to `{$targetDb}`.\n";
 
 if ($opening) { require __DIR__ . '/opening.php'; }
+if ($env === 'demo') { require __DIR__ . '/showcase.php'; }
 
 if ($doReset) {
     $pdo->exec('SET FOREIGN_KEY_CHECKS=0');
-    foreach (array('lost_items','departure_feedback','customer_notifications','daily_statement_items','daily_statements') as $table) {
+    foreach (array('profile_reviews','shift_reports','guest_notes','lost_items','departure_feedback','customer_notifications','daily_statement_items','daily_statements') as $table) {
         $pdo->exec('TRUNCATE TABLE ' . $table);
     }
     $pdo->exec('SET FOREIGN_KEY_CHECKS=1');

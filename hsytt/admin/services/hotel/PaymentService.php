@@ -26,6 +26,13 @@ class PaymentService
 
         $tx = HotelTransaction::begin();
         try {
+            if (!empty($payload['stage'])) {
+                $due = self::stageDue($orderId);
+                if ($direction!=='receipt' || $purpose!=='settlement' || !is_numeric($amount) || HotelMoney::cmp($amount,$due)!==0) {
+                    throw new HotelException('本期应收已变化，请重新核对',409);
+                }
+                $remark = '住中结算 · 截至 '.HotelDate::getOpenBusinessDate().' 已入账费用';
+            }
             $pay = self::recordInTransaction($orderId, $direction, $purpose, $amount, $method, $extRef, $origPayId, $remark, $rk, $operatorId, $billId);
             $tx->commit();
             return $pay->attributes;
@@ -81,16 +88,31 @@ class PaymentService
         $pay->paid_at = HotelDate::now();
         $pay->operator_id = $operatorId;
         $pay->remark = $remark ?: null;
-        if (!$pay->save()) {
-            throw new HotelException($pay->getFirstErrorMessage(), 422, $pay->getFlatErrors());
-        }
+        $pay->saveOrFail();
         OperationLogService::recordSuccess('settlement', 'record_payment', 'payments', $pay->id, null, array('order_id' => $orderId, 'direction' => $direction, 'purpose' => $purpose, 'amount' => $normAmount));
         return $pay;
+    }
+
+    public static function stageDue($orderId)
+    {
+        if (!HotelOrder::model()->exists("id=:id AND status='checked_in'",[':id'=>$orderId])) {
+            throw new HotelException('仅在住订单可做阶段结算',409);
+        }
+        $paid = Yii::app()->db->createCommand("SELECT COALESCE(SUM(IF(p.direction='receipt',p.amount,-p.amount)),0)
+            FROM payments p LEFT JOIN payments orig ON orig.id=p.original_payment_id
+            WHERE p.order_id=:id AND COALESCE(orig.purpose,p.purpose)<>'deposit'")->queryScalar([':id'=>$orderId]);
+        $due = HotelMoney::sub(BillingService::summarizeOrderExpenses($orderId)['receivable_total'],$paid);
+        return HotelMoney::cmp($due,'0')>0 ? $due : '0.00';
     }
 
     public static function summarizeOrderPayments($orderId)
     {
         $rows = HotelPayment::model()->findAll('order_id=:oid', array(':oid' => (int)$orderId));
+        return self::paymentTotals($rows);
+    }
+
+    public static function paymentTotals(array $rows)
+    {
         $receipt = '0.00';
         $refund = '0.00';
         foreach ($rows as $r) {

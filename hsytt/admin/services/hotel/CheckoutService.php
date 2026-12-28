@@ -15,26 +15,30 @@ class CheckoutService
         }
         $openDate = HotelDate::getOpenBusinessDate();
         $pendingRoomCharges = self::collectPendingRoomNights($order, $openDate);
+        // 每个未冲销的分段房费键对应一个间夜；提前离店不计未来日期。
+        $postedNights = array_filter($order->expenses, static fn($item) =>
+            $item->category === HotelExpenseItem::CAT_ROOM && $item->entry_type === HotelExpenseItem::ENTRY_CHARGE && $item->charge_key !== null);
         $unresolvedServices = self::findUnresolvedServices($order->id);
 
-        $expSum = BillingService::summarizeOrderExpenses($order->id);
-        foreach ($pendingRoomCharges as $p) {
-            $expSum['original_total'] = HotelMoney::add($expSum['original_total'], $p['original_amount']);
-            $expSum['discount_total'] = HotelMoney::add($expSum['discount_total'], $p['discount_amount']);
-            $expSum['receivable_total'] = HotelMoney::add($expSum['receivable_total'], $p['receivable_amount']);
-        }
+        $expSum = BillingService::expenseTotals(array_merge($order->expenses, $pendingRoomCharges));
         $expSum = MemberSettlementService::applyPreview($order, $expSum, $pendingRoomCharges);
-        $paySum = PaymentService::summarizeOrderPayments($order->id);
+        $paySum = PaymentService::paymentTotals($order->payments);
         $balance = HotelMoney::sub($expSum['receivable_total'], $paySum['net_received_total']);
 
         return array(
             'order' => $order,
             'open_business_date' => $openDate,
             'pending_room_charges' => $pendingRoomCharges,
+            'room_nights' => count($postedNights) + count($pendingRoomCharges),
             'unresolved_services' => $unresolvedServices,
             'expense_summary' => $expSum,
             'payment_summary' => $paySum,
             'balance_due' => $balance,
+            'rate_policy' => StayRatePolicyService::current(),
+            'charge_units' => StayRatePolicyService::chargeUnits(
+                HotelDate::nightsBetween($order->planned_checkin_date,$order->planned_checkout_date),
+                $order->actual_checkin_at,$order->actual_checkout_at
+            ),
         );
     }
 
@@ -168,12 +172,14 @@ class CheckoutService
 
     private static function findUnresolvedServices($orderId)
     {
+        // 普通投诉保留发生时的房号供离店后跟进，不属于必须在退房前完成的房务操作。
         $sql = "SELECT sr.*, r.room_no
                 FROM service_records sr
                 INNER JOIN order_rooms seg ON seg.id = sr.order_room_id
                 INNER JOIN rooms r ON r.id = sr.room_id
                 WHERE seg.order_id = :oid
-                  AND sr.service_scene='in_stay' AND sr.status IN ('pending', 'processing')";
+                  AND sr.service_scene='in_stay' AND sr.status IN ('pending', 'processing')
+                  AND NOT (sr.service_type='complaint' AND sr.requested_customer_id IS NOT NULL)";
         return Yii::app()->db->createCommand($sql)->queryAll(true, array(':oid' => (int)$orderId));
     }
 
@@ -237,12 +243,7 @@ class CheckoutService
                     'order_room_id=:sid AND checkout_at IS NULL',
                     array(':sid' => $seg->id)
                 );
-                HotelRoom::model()->updateByPk((int)$seg->room_id, array(
-                    'current_status' => HotelRoom::STATUS_CLEANING,
-                    'updated_by' => $operatorId,
-                    'updated_at' => $now,
-                ));
-                RoomStatusService::createSystemCleaningTask((int)$seg->room_id, $seg->id, '退房离店清扫：' . $seg->room_no_snapshot, $operatorId);
+                RoomStatusService::releaseForCleaning($seg, '退房离店清扫', $operatorId);
             } elseif ($seg->status === HotelOrderRoom::STATUS_RESERVED) {
                 $seg->status = HotelOrderRoom::STATUS_CANCELLED;
                 $seg->save(false);

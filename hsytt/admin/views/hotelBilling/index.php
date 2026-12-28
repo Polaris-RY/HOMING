@@ -8,11 +8,12 @@ $methLabels = HotelPayment::methodLabels();
 <div class="topbar">
   <div>
     <div class="eyebrow">Expenses &amp; Payments · <?php echo CHtml::encode($openDate); ?></div>
-    <h1>消费记账、冲销与收退款流水</h1>
+    <h1><?= $canPay?'住中结算与账单':'整单账务查询' ?></h1>
   </div>
   <form method="get" class="row">
     <input type="hidden" name="r" value="hotelBilling/index" />
     <select name="order_id" onchange="this.form.submit()" style="border:1px solid var(--marble);border-radius:999px;padding:7px 14px;background:#fff">
+      <?php if ($selectedOrder && !in_array($selectedOrder->status,['reserved','checked_in'])): ?><option selected value="<?= $selectedOrder->id ?>"><?= CHtml::encode($selectedOrder->order_no.' · 历史订单') ?></option><?php endif; ?>
       <?php foreach ($orders as $o): ?>
         <option value="<?php echo (int)$o->id; ?>" <?php echo ($selectedOrder && $selectedOrder->id == $o->id) ? 'selected' : ''; ?>>
           <?php echo CHtml::encode($o->order_no . ' · ' . $o->contact_name . ' (' . HotelOrder::statusLabels()[$o->status] . ')'); ?>
@@ -22,17 +23,18 @@ $methLabels = HotelPayment::methodLabels();
   </form>
 </div>
 
+<?php $this->renderPartial('//layouts/hotel_search',['route'=>'hotelStay/history','keyword'=>'','hint'=>'查询订单、账单、房号、姓名或流水号']); ?>
 <div id="billNotice"></div>
 
 <?php if (!$selectedOrder): ?>
-  <div class="panel"><div class="empty">当前没有可记账的预订或在住订单</div></div>
+  <div class="panel"><div class="empty">当前没有待结算订单</div></div>
 <?php else: ?>
 <?php $canExp = $canExp && $selectedOrder->status === 'checked_in';
       $canPay = $canPay && in_array($selectedOrder->status, ['reserved','checked_in'], true); ?>
 <?php if ($selectedOrder->status === 'checked_in'): ?>
   <div class="row"><a class="btn btn-ghost" href="<?php echo $this->createUrl('hotelCheckout/index', ['order_id'=>$selectedOrder->id]); ?>">查看退房差额 →</a><small>以下是已入账明细，待补房费与最终优惠请看退房预览。</small></div>
 <?php elseif ($selectedOrder->status === 'reserved'): ?>
-  <p class="alert">订单尚未入住，可登记定金或退款。办理入住后可记餐饮和杂费。</p>
+  <p class="alert">尚未入住，已收金额将带入入住办理页。</p>
 <?php endif; ?>
 <div class="grid kpis">
   <div class="panel kpi"><div class="label">费用原价合计</div><div class="val">¥<?php echo CHtml::encode($expSum['original_total']); ?></div></div>
@@ -41,6 +43,25 @@ $methLabels = HotelPayment::methodLabels();
   <div class="panel kpi"><div class="label">已收净额（收-退）</div><div class="val">¥<?php echo CHtml::encode($paySum['net_received_total']); ?></div><div class="sub">收 ¥<?php echo CHtml::encode($paySum['receipt_total']); ?> / 退 ¥<?php echo CHtml::encode($paySum['refund_total']); ?></div></div>
 </div>
 
+<section class="panel"><div class="phead"><h2><?= CHtml::encode($selectedOrder->order_no.' · '.$selectedOrder->contact_name) ?></h2>
+<?php if ($selectedOrder->bill && $selectedOrder->bill->status==='settled'): ?><a class="trace-link" href="<?= $this->createUrl('hotelCheckout/print',['order_id'=>$selectedOrder->id]) ?>">最终账单 ↗</a><?php endif; ?></div>
+<?php foreach ($selectedOrder->segments as $seg): ?><p><?= CHtml::encode(($seg->room_no_snapshot ?: '待分房').' · '.$seg->room_type_name_snapshot.' · '.$seg->planned_start_date.' 至 '.$seg->planned_end_date.' · ¥'.$seg->nightly_rate.'/晚') ?></p><?php endforeach; ?>
+<?php if ($events): ?>
+  <details class="order-events"><summary>查看预订、入住与结账经办记录 · <?= count($events) ?> 条</summary>
+    <?php $actions=['create_reservation'=>'确认预订','assign_rooms'=>'分配房间','check_in'=>'确认入住','change_room'=>'换房','extend_stay'=>'续住','cancel_reservation'=>'取消预订','verify_member'=>'核对会员','checkout_settle'=>'结账退房']; ?>
+    <?php foreach ($events as $event): ?>
+      <div class="li"><?= CHtml::encode($event['created_at'].' · '.$actions[$event['action']].' · '.$event['operator_name']) ?></div>
+    <?php endforeach; ?>
+  </details>
+<?php endif; ?>
+</section>
+<?php if ($canPay && $selectedOrder->status==='checked_in'): ?>
+<section class="panel"><h2>住中结算 · 本期应收 ¥<?= $stageDue ?></h2><p>仅结清已入账消费，抵扣此前预付和结算款。押金保留至退房，会员优惠在离店时统一计算。</p>
+<form id="stageForm" class="row"><input type="hidden" name="order_id" value="<?= $selectedOrder->id ?>">
+<input type="hidden" name="stage" value="1"><input type="hidden" name="direction" value="receipt"><input type="hidden" name="purpose" value="settlement">
+<input type="hidden" name="amount" value="<?= $stageDue ?>"><select name="method" aria-label="住中收款方式"><option value="cash">现金</option><option value="transfer">转账</option><option value="bank_card">银行卡</option></select>
+<button type="submit" class="btn btn-primary" <?= $stageDue>0?'':'disabled' ?>>已收款，结清本期并继续入住</button></form></section>
+<?php endif; ?>
 <div class="grid two">
   <?php if ($canExp): ?>
   <div class="panel">
@@ -104,11 +125,11 @@ $methLabels = HotelPayment::methodLabels();
 </div>
 
 <div class="panel scroll">
-  <div class="phead"><h2>消费明细（仅开放营业日 <?php echo CHtml::encode($openDate); ?> 的正常消费支持全额冲销）</h2></div>
+  <div class="phead"><h2>消费明细与来源单据</h2></div>
   <?php if (empty($selectedOrder->expenses)): ?>
     <div class="empty">暂无消费明细</div>
   <?php else: ?>
-    <table class="tbl">
+    <table class="tbl" data-filter="费用号 / 营业日 / 项目 / 来源单据">
       <thead><tr><th>费用号</th><th>营业日 / 服务日</th><th>类别</th><th>项目</th><th>原价</th><th>优惠</th><th>应收</th><th>来源</th><th>操作</th></tr></thead>
       <tbody>
         <?php foreach ($selectedOrder->expenses as $ex): ?>
@@ -120,7 +141,7 @@ $methLabels = HotelPayment::methodLabels();
             <td>¥<?php echo CHtml::encode($ex->original_amount); ?></td>
             <td>¥<?php echo CHtml::encode($ex->discount_amount); ?></td>
             <td class="serif">¥<?php echo CHtml::encode($ex->receivable_amount); ?></td>
-            <td><?php echo CHtml::encode($ex->source); ?></td>
+            <td><?php $source=$sources[$ex->id]; echo CHtml::encode(($source['audit_no'] ?: $source['service_no'] ?: $ex->source).' · '.$source['real_name']); ?></td>
             <td>
               <?php if ($canExp && $ex->entry_type === 'charge' && $ex->business_date === $openDate): ?>
                 <button type="button" class="btn btn-ghost btn-sm js-reverse" data-id="<?php echo (int)$ex->id; ?>">冲销</button>
@@ -138,7 +159,7 @@ $methLabels = HotelPayment::methodLabels();
   <?php if (empty($selectedOrder->payments)): ?>
     <div class="empty">暂无收退款流水</div>
   <?php else: ?>
-    <table class="tbl">
+    <table class="tbl" data-filter="流水号 / 日期 / 用途 / 收款方式">
       <thead><tr><th>流水号</th><th>时间</th><th>方向</th><th>用途</th><th>方式</th><th>金额</th><th>说明</th></tr></thead>
       <tbody>
         <?php foreach ($selectedOrder->payments as $py): ?>
@@ -171,28 +192,10 @@ if (payment) {
   };
   fields.direction.onchange();
 }
-function bindBillingForm(formId, url, prefix){
-  var f = document.getElementById(formId);
-  if(!f) return;
-  var rk = HotelApp.newRequestKey(prefix);
-  f.addEventListener('submit', function(e){
-    e.preventDefault();
-    var p = { request_key: rk };
-    new FormData(f).forEach(function(v,k){ p[k]=v; });
-    HotelApp.postJson(url, p, {
-      form: f,
-      button: f.querySelector('button[type="submit"]'),
-      notice: document.getElementById('billNotice')
-    }).then(function(){
-      rk = HotelApp.newRequestKey(prefix);
-      setTimeout(function(){ location.reload(); }, 500);
-    }).catch(function(err){
-      if(err && err.message && err.message.indexOf('重复请求') === -1){ rk = HotelApp.newRequestKey(prefix); }
-    });
-  });
-}
-bindBillingForm('expForm', '<?php echo $this->createUrl('hotelBilling/addExpense'); ?>', 'exp');
-bindBillingForm('payForm', '<?php echo $this->createUrl('hotelBilling/recordPayment'); ?>', 'pay');
+const paymentUrl = '<?= $this->createUrl('hotelBilling/recordPayment') ?>';
+const paymentNotice = document.getElementById('billNotice');
+HotelApp.bindJsonForm(document.getElementById('stageForm'), paymentUrl, {notice:paymentNotice, keyPrefix:'stage'});
+HotelApp.bindJsonForm(payment, paymentUrl, {notice:paymentNotice, keyPrefix:'pay'});
 
 document.querySelectorAll('.js-reverse').forEach(function(btn){
   btn.addEventListener('click', function(){

@@ -1,5 +1,5 @@
-<section class="panel">
-  <div class="phead"><h2>前台今日待办</h2><span class="tag tag-sage"><?php echo CHtml::encode($today); ?> · 含逾期</span></div>
+<section class="panel task-panel">
+  <div class="phead"><h2><?= $heading ?? '前台今日待办' ?></h2><span class="tag tag-sage"><?php echo CHtml::encode($today); ?></span></div>
   <div id="taskNotice" role="status"></div>
   <?php if (!array_filter($tasks)): ?><div class="empty">今日暂无待办</div><?php endif; ?>
   <?php foreach ($tasks['orders'] as $row):
@@ -22,7 +22,8 @@
         <span><?php echo $row['date'] === $today ? '今天生日' : CHtml::encode($row['date'] . ' 生日'); ?> · 请先确认宾客意愿</span>
       </div>
       <?php if ($row['status']): ?>
-        <a class="btn btn-ghost btn-sm" href="<?php echo $this->createUrl('hotelService/index'); ?>">已安排 · 查看工单</a>
+        <span class="tag tag-sage">礼遇已安排</span>
+      <?php elseif (!HotelAuth::can('profile.write')): ?><span>营销部跟进</span>
       <?php else: ?>
         <button class="btn btn-primary btn-sm js-celebrate" data-key="<?php echo CHtml::encode($row['key']); ?>">安排生日贺卡</button>
       <?php endif; ?>

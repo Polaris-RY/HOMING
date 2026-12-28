@@ -70,6 +70,7 @@ return array(
             'admin' => '系统管理员',
             'reception' => '前台接待',
             'housekeeping' => '客房部',
+            'marketing' => '营销部',
             'manager' => '值班经理',
         ),
     ),

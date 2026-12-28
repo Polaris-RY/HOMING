@@ -4,27 +4,60 @@
  */
 class HotelStayController extends HotelBaseController
 {
-    public function actionIndex($q = '', $start_date = '', $end_date = '')
+    public function actionIndex($q = '', $start_date = '', $end_date = '', $stay_id = 0)
     {
         $staff = $this->requirePerm('stay.view');
-        $this->pageTitle = '入住、换房与历史';
+        if ($start_date!=='' || $end_date!=='') {
+            $this->redirect(['hotelStay/history','q'=>$q,'start_date'=>$start_date,'end_date'=>$end_date]);
+        }
+        $desk=HotelAuth::can('stay.write',$staff);
+        $this->pageTitle = $desk ? ($stay_id?'换房与续住':'办理入住') : '住客查询';
         $openDate = HotelDate::getOpenBusinessDate();
 
-        $activeOrders = HotelOrder::model()->with('segments', 'segments.guests', 'member')->findAll(array(
-            'condition' => "t.status IN ('reserved', 'checked_in')",
-            'order' => 't.id DESC',
-        ));
-        $history = ReportService::searchGuestHistory(trim((string)$q), trim((string)$start_date), trim((string)$end_date));
-
+        $q = HotelSearch::keyword($q);
+        $condition=$desk ? "t.status='reserved'" : "t.status IN ('reserved','checked_in')";
+        $params=[];
+        if ((int)$stay_id) {
+            $condition="t.status='checked_in' AND t.id=:id";
+            $params=[':id'=>(int)$stay_id];
+        } elseif ($q!=='') {
+            $condition.=' AND EXISTS (SELECT 1 FROM orders o WHERE o.id=t.id AND '.HotelSearch::orderCondition().')';
+            $params[':kw']=HotelSearch::like($q);
+        }
+        $activeOrders = HotelOrder::model()->with('segments','segments.guests','member')->findAll([
+            'condition'=>$condition,'params'=>$params,'order'=>'t.planned_checkin_date,t.expected_arrival_time,t.id']);
+        if ($desk && !(int)$stay_id) {
+            $this->render('arrivals',['orders'=>$activeOrders,'day'=>$openDate,'q'=>$q]);
+            return;
+        }
         $this->render('index', array(
             'staff' => $staff,
             'openDate' => $openDate,
             'activeOrders' => $activeOrders,
-            'history' => $history,
             'q' => $q,
-            'startDate' => $start_date,
-            'endDate' => $end_date,
         ));
+    }
+
+    public function actionHistory($q='', $status='', $start_date='', $end_date='', $basis='arrival', $type_id=0, $page=1)
+    {
+        $this->requirePerm('stay.view');
+        $this->requirePerm('billing.view');
+        $this->pageTitle = '订单与账单查询';
+        $q = HotelSearch::keyword($q);
+        if (($start_date!=='' && !HotelDate::isValidDate($start_date)) || ($end_date!=='' && !HotelDate::isValidDate($end_date))
+            || ($start_date!=='' && $end_date!=='' && $end_date<$start_date)) {
+            throw new CHttpException(422,'请核对查询起止日期');
+        }
+        $bases = ['arrival'=>'计划入住日期','created'=>'下单日期','checked_in'=>'实际入住日期','settled'=>'结账日期'];
+        $statuses = [''=>'全部状态'] + HotelOrder::statusLabels() + ['settled'=>'已结账'];
+        if (!isset($bases[$basis],$statuses[$status])) { throw new CHttpException(422,'查询条件不正确'); }
+        $type = $type_id ? HotelRoomType::model()->findByPk((int)$type_id) : null;
+        if ($type_id && !$type) { throw new CHttpException(404,'房型不存在'); }
+        $filters = compact('q','start_date','end_date','basis','status');
+        if ($type) { $filters['type_id'] = $type->id; }
+        $paging = HotelSearch::page($page);
+        $history = ReportService::searchGuestHistory($q,$start_date,$end_date,$filters,$paging);
+        $this->render('history',compact('history','filters','paging','bases','statuses','type'));
     }
 
     public function actionCheckIn($order_id = 0)
@@ -33,11 +66,13 @@ class HotelStayController extends HotelBaseController
         if (Yii::app()->request->getIsPostRequest()) {
             $p = $this->getRequestPayload();
             try {
-                $oid = (int)($p['order_id'] ?? $order_id);
-                $guestsBySeg = isset($p['guests_by_segment']) && is_array($p['guests_by_segment']) ? $p['guests_by_segment'] : array();
-                $deposit = isset($p['deposit']) && is_array($p['deposit']) ? $p['deposit'] : null;
+                $oid = GuestInput::positiveId($p['order_id'] ?? $order_id, 'order_id', '订单');
+                if (!is_array($p['guests_by_segment'] ?? null) || !is_array($p['assignments'] ?? [])
+                    || (isset($p['deposit']) && !is_array($p['deposit']))) {
+                    throw new HotelException('入住资料格式不正确，请核对住客、房号和押金', 422);
+                }
                 $simFault = !empty($p['simulate_fault']);
-                $res = StayService::checkIn($oid, $guestsBySeg, $deposit, $staff->id, $simFault);
+                $res = StayService::checkIn($oid, $p['guests_by_segment'], $p['deposit'] ?? null, $staff->id, $simFault, $p['assignments'] ?? [], $p['group_name'] ?? null);
                 $this->renderJsonSuccess($res, '入住办理成功');
             } catch (Exception $e) {
                 $this->respondException($e);
@@ -49,7 +84,8 @@ class HotelStayController extends HotelBaseController
             throw new CHttpException(404, '订单不存在');
         }
         $this->pageTitle = '办理入住 · ' . $order->order_no;
-        $this->render('checkin', array('order' => $order, 'staff' => $staff));
+        $this->render('checkin', ['order'=>$order,'staff'=>$staff,'paid'=>PaymentService::summarizeOrderPayments($order->id)['net_received_total'],
+            'estimate'=>ReservationService::formatOrderSummary($order->id)['estimated_receivable_total']]);
     }
 
     public function actionPreviewChangeRoom($order_id = 0, $from_segment_id = 0, $to_room_id = 0, $effective_date = '')
@@ -66,41 +102,17 @@ class HotelStayController extends HotelBaseController
 
     public function actionChangeRoom()
     {
-        $staff = $this->requirePerm('stay.write');
-        $p = $this->getRequestPayload();
-        try {
-            $eff = trim((string)($p['effective_date'] ?? '')) ?: HotelDate::getOpenBusinessDate();
-            $res = StayService::changeRoom(
-                (int)($p['order_id'] ?? 0),
-                (int)($p['from_segment_id'] ?? 0),
-                (int)($p['to_room_id'] ?? 0),
-                $eff,
-                $p['change_reason'] ?? '',
-                $staff->id
-            );
-            $this->renderJsonSuccess($res, '换房办理成功');
-        } catch (Exception $e) {
-            $this->respondException($e);
-        }
+        $this->runStaffAction('stay.write', static fn($p,$id) => StayService::changeRoom(
+            (int)($p['order_id'] ?? 0), (int)($p['from_segment_id'] ?? 0), (int)($p['to_room_id'] ?? 0),
+            trim($p['effective_date'] ?? '') ?: HotelDate::getOpenBusinessDate(), $p['change_reason'] ?? '', $id
+        ), '换房办理成功');
     }
 
     public function actionExtend()
     {
-        $staff = $this->requirePerm('stay.write');
-        $p = $this->getRequestPayload();
-        try {
-            $rates = isset($p['confirmed_rates']) && is_array($p['confirmed_rates']) ? $p['confirmed_rates'] : array();
-            $res = StayService::extendStay(
-                (int)($p['order_id'] ?? 0),
-                trim((string)($p['new_checkout_date'] ?? '')),
-                $rates,
-                $p['reason'] ?? '客人续住',
-                $staff->id
-            );
-            $this->renderJsonSuccess($res, '续住办理成功');
-        } catch (Exception $e) {
-            $this->respondException($e);
-        }
+        $this->runStaffAction('stay.write', static fn($p,$id) => StayService::extendStay(
+            (int)($p['order_id'] ?? 0), trim($p['new_checkout_date'] ?? ''), [], $p['reason'] ?? '客人续住', $id
+        ), '续住办理成功');
     }
 
     public function actionDecryptDocument()
@@ -119,27 +131,19 @@ class HotelStayController extends HotelBaseController
     }
     public function actionWelcome()
     {
-        $this->requirePerm('stay.write');
-        try { $this->renderJsonSuccess(GuestCareService::welcome($this->getRequestPayload())); }
-        catch (Exception $e) { $this->respondException($e); }
+        $this->runStaffAction('stay.write', static fn($p) => GuestCareService::welcome($p));
     }
 
     public function actionAssignRooms()
     {
-        $staff = $this->requirePerm('stay.write');
-        $p = $this->getRequestPayload();
-        try {
-            $this->renderJsonSuccess(RoomAssignmentService::assign((int)($p['order_id'] ?? 0),
-                (array)($p['assignments'] ?? array()), $staff->id));
-        } catch (Exception $e) { $this->respondException($e); }
+        $this->runStaffAction('stay.write', static fn($p,$id) => RoomAssignmentService::assign(
+            (int)($p['order_id'] ?? 0), (array)($p['assignments'] ?? []), $id
+        ));
     }
     public function actionBindMember()
     {
-        $staff = $this->requirePerm('stay.write');
-        $p = $this->getRequestPayload();
-        try {
-            $this->renderJsonSuccess(GuestIdentityService::bindOrderMember((int)($p['order_id'] ?? 0),
-                (int)($p['member_id'] ?? 0), $staff->id));
-        } catch (Exception $e) { $this->respondException($e); }
+        $this->runStaffAction('stay.write', static fn($p,$id) => GuestIdentityService::bindOrderMember(
+            (int)($p['order_id'] ?? 0), (int)($p['member_id'] ?? 0), $id
+        ));
     }
 }

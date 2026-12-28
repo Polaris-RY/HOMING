@@ -25,9 +25,18 @@ class GuestIdentityService
         } catch (Exception $e) { $tx->rollback(); throw $e; }
     }
 
-    public static function profileForVerifiedGuest($docHash, $name, $phone, $operatorId)
+    public static function findMatchingProfile($docHash, $name)
     {
         $profile = HotelGuestProfile::model()->find('document_no_hash=:h', array(':h'=>$docHash));
+        if ($profile && $profile->name !== $name) {
+            throw new HotelException('姓名与证件档案不一致，请复核', 422);
+        }
+        return $profile;
+    }
+
+    public static function profileForVerifiedGuest($docHash, $name, $phone, $operatorId)
+    {
+        $profile = self::findMatchingProfile($docHash, $name);
         if ($profile) { return $profile; }
         $profile = new HotelGuestProfile();
         $profile->profile_no = HotelCodeGenerator::nextCode('GP');

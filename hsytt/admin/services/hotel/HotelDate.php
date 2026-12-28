@@ -75,6 +75,9 @@ class HotelDate
      */
     public static function now()
     {
+        if (PHP_SAPI === 'cli' && defined('HOTEL_SHOWCASE')) {
+            return Yii::app()->db->createCommand('SELECT NOW()')->queryScalar();
+        }
         return date('Y-m-d H:i:s');
     }
 }

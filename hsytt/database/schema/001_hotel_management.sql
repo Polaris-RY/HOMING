@@ -163,7 +163,6 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `source` VARCHAR(20) NOT NULL DEFAULT 'frontdesk' COMMENT 'frontdesk, phone, online',
   `customer_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `expected_arrival_time` VARCHAR(10) NULL DEFAULT NULL,
-  `butler_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `cancelled_at` DATETIME NULL DEFAULT NULL,
   `cancel_reason` VARCHAR(500) NULL DEFAULT NULL,
   `remark` VARCHAR(500) NULL DEFAULT NULL,
@@ -178,10 +177,8 @@ CREATE TABLE IF NOT EXISTS `orders` (
   KEY `idx_orders_phone` (`contact_phone`),
   KEY `idx_orders_member` (`member_id`),
   KEY `idx_orders_customer` (`customer_account_id`),
-  KEY `idx_orders_butler` (`butler_id`),
   CONSTRAINT `fk_orders_member` FOREIGN KEY (`member_id`) REFERENCES `members` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_account_id`) REFERENCES `customer_accounts` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_orders_butler` FOREIGN KEY (`butler_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_orders_created_by` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_orders_updated_by` FOREIGN KEY (`updated_by`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='住宿订单主表';
@@ -256,7 +253,7 @@ CREATE TABLE IF NOT EXISTS `service_records` (
   `request_key` VARCHAR(64) NOT NULL,
   `room_id` BIGINT UNSIGNED NOT NULL,
   `order_room_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `service_type` VARCHAR(20) NOT NULL COMMENT 'cleaning, maintenance, meal, butler, celebration',
+  `service_type` VARCHAR(20) NOT NULL COMMENT 'cleaning, maintenance, meal, celebration',
   `service_scene` VARCHAR(30) NOT NULL COMMENT 'in_stay, checkout_cleaning, vacant_room',
   `scheduled_time` VARCHAR(20) NULL DEFAULT NULL,
   `description` VARCHAR(1000) NOT NULL,

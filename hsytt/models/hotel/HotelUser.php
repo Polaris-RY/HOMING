@@ -25,7 +25,7 @@ class HotelUser extends HotelBaseModel
             array('username, password_hash, real_name, role, status', 'required'),
             array('username, real_name', 'length', 'max' => 50),
             array('phone', 'length', 'max' => 30),
-            array('role', 'in', 'range' => array(self::ROLE_ADMIN, self::ROLE_RECEPTION, self::ROLE_HOUSEKEEPING, self::ROLE_MANAGER)),
+            array('role', 'in', 'range' => array_keys(self::roleLabels())),
             array('status', 'in', 'range' => array(self::STATUS_ACTIVE, self::STATUS_DISABLED)),
             array('username', 'unique'),
             array('last_login_at, created_by', 'safe'),
@@ -47,11 +47,6 @@ class HotelUser extends HotelBaseModel
 
     public static function roleLabels()
     {
-        return array(
-            self::ROLE_ADMIN => '系统管理员',
-            self::ROLE_RECEPTION => '前台接待',
-            self::ROLE_HOUSEKEEPING => '客房部',
-            self::ROLE_MANAGER => '值班经理',
-        );
+        return Yii::app()->params['roles'];
     }
 }

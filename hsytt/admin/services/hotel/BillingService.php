@@ -174,19 +174,40 @@ class BillingService
     public static function summarizeOrderExpenses($orderId)
     {
         $items = HotelExpenseItem::model()->findAll('order_id=:oid', array(':oid' => (int)$orderId));
+        return self::expenseTotals($items);
+    }
+
+    /** 已加载的费用记录和退房预览的待入账明细共用金额汇总。 */
+    public static function expenseTotals(array $items)
+    {
         $orig = '0.00';
         $disc = '0.00';
         $recv = '0.00';
         foreach ($items as $it) {
-            $orig = HotelMoney::add($orig, $it->original_amount);
-            $disc = HotelMoney::add($disc, $it->discount_amount);
-            $recv = HotelMoney::add($recv, $it->receivable_amount);
+            $orig = HotelMoney::add($orig, $it['original_amount']);
+            $disc = HotelMoney::add($disc, $it['discount_amount']);
+            $recv = HotelMoney::add($recv, $it['receivable_amount']);
         }
         return array(
             'original_total' => $orig,
             'discount_total' => $disc,
             'receivable_total' => $recv,
         );
+    }
+
+    /** 在完工事务内记账，唯一键绑定原始送餐工单。 */
+    public static function postMeal($service, $amount, $operatorId)
+    {
+        $seg = HotelOrderRoom::model()->findByPk($service->order_room_id);
+        if (!$seg || $seg->room_id != $service->room_id) { throw new HotelException('送餐必须关联原住宿记录',422); }
+        $order = self::lockOpenOrder($seg->order_id);
+        if ($order->status !== 'checked_in') { throw new HotelException('仅在住订单可以挂账',409); }
+        self::validateManualInput('food','客房送餐','1',$amount);
+        $day = HotelDate::getOpenBusinessDate();
+        $item = self::createManualItem($order, 'meal-'.$service->id, $seg->id, $service->id, 'food',
+            '客房送餐 · '.$seg->room_no_snapshot, $day, $day, '1', $amount, self::calculateLine('1',$amount), [], $operatorId);
+        OperationLogService::recordSuccess('settlement','meal_charge','expense_items',$item->id,null,
+            ['order_id'=>$order->id,'service_id'=>$service->id,'amount'=>$item->receivable_amount]);
     }
 
     private static function validateManualInput($category, $itemName, $qty, $unitPrice)

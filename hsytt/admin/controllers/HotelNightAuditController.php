@@ -4,19 +4,24 @@
  */
 class HotelNightAuditController extends HotelBaseController
 {
-    public function actionIndex()
+    public function actionIndex($q='', $page=1)
     {
         $staff = $this->requirePerm('night_audit.view');
         $this->pageTitle = '每日夜审';
         $inspection = NightAuditService::inspect();
-        $history = HotelNightAudit::model()->with('operator')->findAll(array(
-            'order' => 'business_date DESC',
-            'limit' => 30,
-        ));
+        $q = HotelSearch::keyword($q);
+        $paging = HotelSearch::page($page);
+        $history = HotelSearch::modelPage(HotelNightAudit::model()->with('operator'), [
+            'condition'=>$q==='' ? '' : HotelSearch::matches(['t.audit_no','t.business_date','`operator`.real_name','t.error_message']),
+            'params'=>$q==='' ? [] : [':kw'=>HotelSearch::like($q)],
+            'order'=>'t.business_date DESC,t.id DESC',
+        ], $paging);
         $this->render('index', array(
             'staff' => $staff,
             'inspection' => $inspection,
+            'totals'=>ReportService::getPeriodReport($inspection['open_business_date'],$inspection['open_business_date']),
             'history' => $history,
+            'q'=>$q, 'paging'=>$paging,
         ));
     }
 

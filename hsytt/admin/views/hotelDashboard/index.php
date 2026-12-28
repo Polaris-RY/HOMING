@@ -1,18 +1,16 @@
 <?php
 $d = $dashboard;
 $shortcuts = [
-    'admin'=>['hotelAdmin/index#employees'=>'员工账号','hotelAdmin/index#types'=>'房型房价','hotelAdmin/index#rooms'=>'客房档案','hotelAdmin/index#members'=>'会员权益'],
     'manager'=>['hotelNightAudit/index'=>'核对与夜审','hotelReport/index'=>'经营报表'],
-    'housekeeping'=>['hotelService/index'=>'处理工单','hotelService/index#newService'=>'发起服务'],
-    'reception'=>['hotelStay/index'=>'入住与续住','hotelCheckout/index'=>'退房结账'],
+    'reception'=>['hotelStay/index'=>'办理入住','hotelCheckout/index'=>'结账'],
 ];
 ?>
-<div class="topbar">
+<div class="topbar dashboard-header">
   <div>
     <div class="eyebrow">Business Date · <?php echo CHtml::encode($d['open_business_date']); ?></div>
     <h1><?php echo CHtml::encode(HotelUser::roleLabels()[$staff->role]); ?>工作台</h1>
   </div>
-  <div class="row">
+  <div class="row dashboard-actions">
     <?php foreach ($shortcuts[$staff->role] as $target=>$label): $parts=explode('#',$target); ?>
       <a class="btn btn-ghost" href="<?php echo $this->createUrl($parts[0]) . (isset($parts[1]) ? '#' . $parts[1] : ''); ?>"><?php echo $label; ?></a>
     <?php endforeach; ?>
@@ -23,11 +21,11 @@ $shortcuts = [
   </div>
 </div>
 
-<div class="grid kpis">
+<div class="grid kpis dashboard-kpis">
   <div class="panel kpi">
-    <div class="label">当前入住率（分母：启用房 <?php echo (int)$d['enabled_rooms']; ?> 间）</div>
+    <div class="label">当前入住率</div>
     <div class="val"><?php echo number_format($d['occupancy_rate'], 1); ?>%</div>
-    <div class="sub">在住 <?php echo (int)$d['occupied_rooms']; ?> / <?php echo (int)$d['enabled_rooms']; ?> 间</div>
+    <div class="sub">在住 <?php echo (int)$d['occupied_rooms']; ?> / 启用 <?php echo (int)$d['enabled_rooms']; ?> 间</div>
   </div>
   <div class="panel kpi">
     <div class="label">今日抵 / 离（订单数）</div>
@@ -52,11 +50,11 @@ $shortcuts = [
   </div>
 </div>
 
+<div class="grid dashboard-panels<?php if ($tasks !== null) echo ' with-tasks'; ?>">
 <?php if ($tasks !== null): ?>
   <?php $this->renderPartial('_tasks', ['tasks'=>$tasks, 'today'=>$d['open_business_date']]); ?>
 <?php endif; ?>
 <?php if (HotelAuth::can('service.view', $staff)): ?>
-<div class="grid <?php echo HotelAuth::can('reservation.view', $staff) ? 'two' : ''; ?>">
   <?php if (HotelAuth::can('reservation.view', $staff)): ?>
   <div class="panel">
     <div class="phead">
@@ -109,17 +107,16 @@ $shortcuts = [
       </div>
     <?php endif; ?>
   </div>
-</div>
-
 <?php endif; ?>
-<div class="panel">
+<div class="panel floor-panel">
   <div class="phead">
-    <h2>楼层入住概况（按当前启用客房统计）</h2>
+    <h2>楼层入住概况</h2>
     <a href="<?php echo $this->createUrl('hotelRoomStatus/index'); ?>" style="color:var(--gold);font-size:12px">进入房态图</a>
   </div>
   <?php if (empty($d['floor_stats'])): ?>
     <div class="empty">暂无启用客房数据</div>
   <?php else: ?>
+    <p class="floor-caption">在住 / 启用客房（入住率）</p>
     <div class="bars">
       <?php foreach ($d['floor_stats'] as $fs):
         $total = (int)$fs['total_rooms'];
@@ -134,4 +131,5 @@ $shortcuts = [
       <?php endforeach; ?>
     </div>
   <?php endif; ?>
+</div>
 </div>

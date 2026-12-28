@@ -17,10 +17,12 @@ class NightAuditService
         $anomalies = self::detectAnomalies();
         $dueSegs = self::findEligibleSegments($targetDate);
         $missingCount = 0;
+        $lines = [];
         $estReceivable = '0.00';
         foreach ($dueSegs as $seg) {
             $ck = BillingService::roomChargeKey($seg->id, $targetDate);
             $exists = Yii::app()->db->createCommand('SELECT id FROM expense_items WHERE charge_key=:ck LIMIT 1')->queryScalar(array(':ck' => $ck));
+            $lines[] = ['room'=>$seg->room_no_snapshot,'order'=>$seg->order->order_no,'id'=>$seg->order_id,'rate'=>$seg->nightly_rate,'posted'=>(bool)$exists];
             if (!$exists) {
                 $missingCount++;
                 $calc = BillingService::calculateLine('1.00', $seg->nightly_rate, '1.0000');
@@ -32,6 +34,9 @@ class NightAuditService
             'target_date' => $targetDate,
             'is_sequential' => ($targetDate === $openDate),
             'anomalies' => $anomalies,
+            'lines'=>$lines,
+            'attention'=>Yii::app()->db->createCommand("SELECT r.room_no,w.status FROM service_records w JOIN rooms r ON r.id=w.room_id
+                WHERE w.service_type='maintenance' AND w.status IN ('pending','processing') ORDER BY r.room_no")->queryAll(),
             'eligible_segment_count' => count($dueSegs),
             'pending_charge_count' => $missingCount,
             'estimated_receivable' => $estReceivable,
@@ -162,12 +167,16 @@ class NightAuditService
         if (!empty($noGuests)) {
             $errors[] = '以下在住房间缺少住客登记：' . implode(',', $noGuests);
         }
-        $overdue = Yii::app()->db->createCommand("SELECT COUNT(*) FROM order_rooms
-            WHERE status='active' AND planned_end_date<=:d")->queryScalar(array(':d'=>HotelDate::getOpenBusinessDate()));
-        if ($overdue) { $errors[] = '存在超期未退房订单，请先续住或退房'; }
-        $noShows = Yii::app()->db->createCommand("SELECT COUNT(*) FROM orders
-            WHERE status='reserved' AND planned_checkin_date<=:d")->queryScalar(array(':d'=>HotelDate::getOpenBusinessDate()));
-        if ($noShows) { $errors[] = '存在应到未到预订，请先处理取消或入住'; }
+        $overdue = Yii::app()->db->createCommand("SELECT room_no_snapshot FROM order_rooms
+            WHERE status='active' AND planned_end_date<=:d")->queryColumn(array(':d'=>HotelDate::getOpenBusinessDate()));
+        if ($overdue) { $errors[] = '超期未退房，请前台续住或退房：'.implode('、',$overdue); }
+        $noShows = Yii::app()->db->createCommand("SELECT order_no FROM orders
+            WHERE status='reserved' AND planned_checkin_date<=:d")->queryColumn(array(':d'=>HotelDate::getOpenBusinessDate()));
+        if ($noShows) { $errors[] = '应到未到，请前台核实后入住或取消：'.implode('、',$noShows); }
+        $unbalanced = Yii::app()->db->createCommand("SELECT b.bill_no FROM bills b WHERE b.status='settled' AND
+            (b.receivable_total<>b.net_received_total OR b.receivable_total<>(SELECT COALESCE(SUM(e.receivable_amount),0) FROM expense_items e WHERE e.order_id=b.order_id)
+            OR b.net_received_total<>(SELECT COALESCE(SUM(IF(p.direction='receipt',p.amount,-p.amount)),0) FROM payments p WHERE p.order_id=b.order_id)) LIMIT 10")->queryColumn();
+        if ($unbalanced) { $errors[]='已结账单与费用或实收不符：'.implode('、',$unbalanced); }
         return $errors;
     }
 

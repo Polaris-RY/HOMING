@@ -7,7 +7,7 @@ class HotelWebApplication extends CWebApplication
         $name = explode('/', trim($route, '/'))[0];
         $allowed = array('hotelAdmin','hotelAuth','hotelBilling','hotelCheckout',
             'hotelDashboard','hotelNightAudit','hotelPortal','hotelProfile','hotelReport',
-            'hotelReservation','hotelRoomStatus','hotelService','hotelStay');
+            'hotelReservation','hotelRoomStatus','hotelService','hotelStay','hotelShift');
         if ($name !== '' && !in_array($name, $allowed, true)) { return null; }
         return parent::createController($route, $owner);
     }

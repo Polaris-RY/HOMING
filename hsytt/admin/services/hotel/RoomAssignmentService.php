@@ -20,7 +20,7 @@ class RoomAssignmentService
         } catch (Exception $e) { $tx->rollback(); throw $e; }
     }
 
-    private static function assignOne(HotelOrder $order, $segmentId, $roomId)
+    public static function assignOne(HotelOrder $order, $segmentId, $roomId)
     {
         $seg = HotelOrderRoom::model()->findByPk($segmentId);
         if (!$seg || (int)$seg->order_id !== (int)$order->id || $seg->status !== 'reserved') {

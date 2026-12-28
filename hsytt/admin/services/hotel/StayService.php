@@ -7,13 +7,28 @@ class StayService
     /**
      * 办理整单入住（登记分段住客 + 可选押金收款 + 房态更新，全事务提交）
      */
-    public static function checkIn($orderId, array $guestsBySegment, $depositData = null, $operatorId = null, $simulateFault = false)
+    public static function checkIn($orderId, array $guestsBySegment, $depositData = null, $operatorId = null, $simulateFault = false, array $assignments = [], $groupName = null)
     {
+        // 先校验整单所有住客，再锁房、写档案和收款。
+        $day = HotelDate::getOpenBusinessDate();
+        $guestsBySegment = self::validateGuests($guestsBySegment, $day);
+        if ($groupName !== null) {
+            $groupName = GuestInput::text($groupName, 'group_name', '团体名称', 100);
+        }
         $tx = HotelTransaction::begin();
         try {
             $order = self::lockOrder($orderId);
             if ($order->status !== HotelOrder::STATUS_RESERVED) {
                 throw new HotelException('仅“已预订”状态的订单可办理入住', 409);
+            }
+            if ($groupName !== null) {
+                $order->order_type = $groupName === '' ? 'individual' : 'group';
+                $order->group_name = $groupName === '' ? null : $groupName;
+            }
+            foreach ($assignments as $segmentId=>$roomId) {
+                RoomAssignmentService::assignOne($order,
+                    GuestInput::positiveId($segmentId, 'assignments', '入住分段'),
+                    GuestInput::positiveId($roomId, 'assignments', '分配房号'));
             }
             $segments = HotelOrderRoom::model()->findAll('order_id=:oid AND status=:st ORDER BY room_id ASC', array(
                 ':oid' => $order->id,
@@ -22,7 +37,7 @@ class StayService
             if (empty($segments)) {
                 throw new HotelException('订单缺少可入住的房间分段', 409);
             }
-            if ($order->planned_checkin_date !== HotelDate::getOpenBusinessDate()) {
+            if ($order->planned_checkin_date !== $day || $day !== HotelDate::getOpenBusinessDate()) {
                 throw new HotelException('入住须在预订入住营业日办理；迟到请调整预订', 409);
             }
             foreach ($segments as $seg) {
@@ -110,7 +125,7 @@ class StayService
             }
             $lockedRooms = RoomAvailabilityService::lockRoomsAscending(array((int)$fromSeg->room_id, (int)$toRoomId));
             $toRoom = $lockedRooms[(int)$toRoomId];
-            if ((int)$toRoom['is_enabled'] !== 1 || $toRoom['current_status'] !== HotelRoom::STATUS_VACANT) {
+            if (HotelRoom::pmsCode($toRoom) !== 'VC') {
                 throw new HotelException("目标房间 {$toRoom['room_no']} 非可用空闲状态", 409);
             }
             if (RoomAvailabilityService::hasSegmentConflict((int)$toRoomId, $effectiveDate, $moveEnd)) {
@@ -204,6 +219,34 @@ class StayService
         }
     }
 
+    private static function validateGuests(array $bySegment, $day)
+    {
+        $seen = [];
+        foreach ($bySegment as $sid=>$rows) {
+            if (!is_array($rows)) { throw new HotelException('住客列表格式不正确', 422); }
+            foreach ($rows as $index=>$g) {
+                if (!is_array($g)) { throw new HotelException('住客资料格式不正确', 422); }
+                $type = $g['document_type'] ?? null;
+                $number = GuestInput::stayDocument($g, $day);
+                $hash = HotelCrypto::hashDocument($type, $number);
+                if (isset($seen[$hash])) { throw new HotelException('同一订单中不能重复登记同一证件', 422); }
+                $seen[$hash] = true;
+                $primary = $g['is_primary'] ?? 0;
+                if (!in_array($primary, [0, 1, '0', '1', false, true], true)) {
+                    throw new HotelException('主要住客标记不正确', 422);
+                }
+                $bySegment[$sid][$index] = [
+                    'name'=>GuestInput::text($g['name'] ?? '', 'name', '住客姓名', 50, true),
+                    'document_type'=>$type, 'document_no'=>$number, 'document_no_hash'=>$hash,
+                    'phone'=>GuestInput::phone($g['phone'] ?? ''),
+                    'note'=>GuestInput::text($g['note'] ?? '', 'note', '入住备注', 300),
+                    'is_primary'=>(int)$primary,
+                ];
+            }
+        }
+        return $bySegment;
+    }
+
     private static function registerGuestsForSegment(HotelOrderRoom $seg, array $guestList, $now, $operatorId)
     {
         if (empty($guestList)) {
@@ -212,45 +255,34 @@ class StayService
         if (count($guestList) > (int)$seg->max_guests_snapshot) {
             throw new HotelException("房间 {$seg->room_no_snapshot} 住客人数超过上限 {$seg->max_guests_snapshot} 人", 422);
         }
-        $primaryCount = 0;
-        $seenHashes = array();
+        if (array_sum(array_column($guestList, 'is_primary')) !== 1) {
+            throw new HotelException("房间 {$seg->room_no_snapshot} 必须且仅能指定一位主要住客", 422);
+        }
         foreach ($guestList as $g) {
-            $name = trim((string)($g['name'] ?? ''));
-            $docType = trim((string)($g['document_type'] ?? 'id_card'));
-            $docNo = trim((string)($g['document_no'] ?? ''));
-            if ($name === '' || $docNo === '') {
-                throw new HotelException('住客姓名和证件号码不能为空', 422);
-            }
-            $hash = HotelCrypto::hashDocument($docType, $docNo);
-            if (isset($seenHashes[$hash])) {
-                throw new HotelException("房间 {$seg->room_no_snapshot} 同一分段存在重复证件号码", 422);
-            }
+            $hash = $g['document_no_hash'];
+            $docNo = $g['document_no'];
             if (HotelGuest::model()->exists('document_no_hash=:h AND checkout_at IS NULL', array(':h'=>$hash))) {
                 throw new HotelException('该证件已有未结束的入住登记', 409);
             }
-            $seenHashes[$hash] = true;
-            $isPrimary = !empty($g['is_primary']) ? 1 : 0;
-            $primaryCount += $isPrimary;
-
-            $profile = GuestIdentityService::profileForVerifiedGuest($hash, $name, $g['phone'] ?? null, $operatorId);
+            $profile = GuestIdentityService::profileForVerifiedGuest($hash, $g['name'], $g['phone'], $operatorId);
             $guest = new HotelGuest();
             $guest->order_room_id = $seg->id;
-            $guest->name = $name;
-            $guest->document_type = in_array($docType, array('id_card', 'passport', 'other'), true) ? $docType : 'other';
+            $guest->name = $g['name'];
+            $guest->document_type = $g['document_type'];
             $guest->document_no_encrypted = HotelCrypto::encryptDocument($docNo);
             $guest->document_no_hash = $hash;
             $guest->document_no_masked = HotelCrypto::maskDocument($docNo);
-            $guest->phone = isset($g['phone']) ? trim((string)$g['phone']) : null;
-            $guest->is_primary = $isPrimary;
+            $guest->phone = $g['phone'];
+            $guest->is_primary = $g['is_primary'];
             $guest->checkin_at = $now;
             $guest->guest_profile_id = $profile ? (int)$profile->id : null;
             $guest->created_by = $operatorId;
             if (!$guest->save()) {
                 throw new HotelException($guest->getFirstErrorMessage(), 422);
             }
-        }
-        if ($primaryCount !== 1) {
-            throw new HotelException("房间 {$seg->room_no_snapshot} 必须且仅能指定一位主要住客", 422);
+            if ($g['note'] !== '') {
+                Yii::app()->db->createCommand()->insert('guest_notes',['guest_id'=>$guest->id,'author_id'=>$operatorId,'note'=>$g['note']]);
+            }
         }
     }
 
@@ -325,10 +357,11 @@ class StayService
         }
     }
 
-    private static function setRoomStatus($roomId, $status, $operatorId)
+    private static function occupyCleanRoom($roomId, $operatorId)
     {
         HotelRoom::model()->updateByPk((int)$roomId, array(
-            'current_status' => $status,
+            'current_status' => HotelRoom::STATUS_OCCUPIED,
+            'care_status' => 'clean',
             'updated_by' => $operatorId,
             'updated_at' => HotelDate::now(),
         ));
@@ -345,17 +378,23 @@ class StayService
 
     private static function recordCheckInDeposit(HotelOrder $order, $depositData, $operatorId)
     {
-        if (!empty($depositData) && HotelMoney::cmp($depositData['amount'], '0.00') > 0) {
+        if ($depositData === null) { return; }
+        $amount = $depositData['amount'] ?? null;
+        if ((!is_string($amount) && !is_int($amount) && !is_float($amount))
+            || !preg_match('/^[0-9]{1,10}(?:\.[0-9]{1,2})?$/D', (string)$amount)) {
+            throw new HotelException('押金须为非负金额，最多两位小数', 422);
+        }
+        if (HotelMoney::cmp($amount, '0.00') > 0) {
             PaymentService::recordInTransaction(
                 $order->id,
                 HotelPayment::DIR_RECEIPT,
                 HotelPayment::PURPOSE_DEPOSIT,
-                $depositData['amount'],
-                $depositData['method'],
-                isset($depositData['external_reference']) ? $depositData['external_reference'] : null,
+                $amount,
+                $depositData['method'] ?? null,
+                GuestInput::text($depositData['external_reference'] ?? '', 'external_reference', '外部凭证号', 100),
                 null,
-                isset($depositData['remark']) ? $depositData['remark'] : '入住押金',
-                $depositData['request_key'],
+                GuestInput::text($depositData['remark'] ?? '入住押金', 'remark', '押金备注', 500),
+                GuestInput::text($depositData['request_key'] ?? '', 'request_key', '押金请求标识', 64, true),
                 $operatorId
             );
         }
@@ -399,7 +438,7 @@ class StayService
             $seg->status = HotelOrderRoom::STATUS_ACTIVE;
             $seg->actual_checkin_at = $now;
             $seg->save(false);
-            self::setRoomStatus((int)$seg->room_id, HotelRoom::STATUS_OCCUPIED, $operatorId);
+            self::occupyCleanRoom((int)$seg->room_id, $operatorId);
         }
     }
     private static function moveStay($order, $fromSeg, $toRoom, $newType, $existingGuests, $effectiveDate, $moveEnd, $reason, $operatorId)
@@ -418,9 +457,8 @@ class StayService
         $newSeg = self::createFollowSegment($order, $fromSeg, $toRoom, $newType, $effectiveDate, $origEnd, HotelOrderRoom::REASON_ROOM_CHANGE, HotelOrderRoom::STATUS_ACTIVE, $now, $reason, $operatorId);
         self::migrateGuests($existingGuests, $newSeg, $now, $operatorId);
 
-        self::setRoomStatus((int)$fromSeg->room_id, HotelRoom::STATUS_CLEANING, $operatorId);
-        self::setRoomStatus((int)$toRoom['id'], HotelRoom::STATUS_OCCUPIED, $operatorId);
-        RoomStatusService::createSystemCleaningTask((int)$fromSeg->room_id, $fromSeg->id, '换房退房清扫：' . $fromSeg->room_no_snapshot, $operatorId);
+        self::occupyCleanRoom((int)$toRoom['id'], $operatorId);
+        RoomStatusService::releaseForCleaning($fromSeg, '换房退房清扫', $operatorId);
         return $newSeg;
     }
 }

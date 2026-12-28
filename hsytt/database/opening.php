@@ -50,7 +50,7 @@ function openingRooms($data, $adminId)
 function openingGuests($guests, $adminId, &$credentials)
 {
     $levels = Yii::app()->params['memberLevels'];
-    foreach ($guests as [$login, $name, $phone, $number, $level, $document, $pillow, $drink, $diet, $room]) {
+    foreach ($guests as [$login, $name, $phone, $number, $level, $document, $pillow, $drink, $diet, $room, $birthday]) {
         $memberId = null;
         if ($number !== null) {
             $memberId = openingInsert(new HotelMember(), [
@@ -60,7 +60,7 @@ function openingGuests($guests, $adminId, &$credentials)
             ]);
         }
         $profileId = openingInsert(new HotelGuestProfile(), [
-            'profile_no'=>'GP-' . strtoupper($login), 'name'=>$name, 'phone'=>$phone,
+            'profile_no'=>'GP-' . strtoupper($login), 'name'=>$name, 'phone'=>$phone, 'birthday'=>$birthday,
             'document_no_hash'=>HotelCrypto::hashDocument('other', $document), 'vip_level'=>'normal',
             'pillow_pref'=>$pillow, 'beverage_pref'=>$drink, 'diet_pref'=>$diet, 'room_pref'=>$room,
             'created_by'=>$adminId, 'updated_by'=>$adminId,
@@ -72,10 +72,10 @@ function openingGuests($guests, $adminId, &$credentials)
     }
 }
 
-function installOpening($previousDay)
+function installOpening($previousDay, $demo = false)
 {
     $db = Yii::app()->db;
-    if (Yii::app()->params['hotel']['env'] !== 'dev' || $db->createCommand('SELECT DATABASE()')->queryScalar() !== 'hotel_management') {
+    if (Yii::app()->params['hotel']['env'] !== ($demo ? 'demo':'dev') || $db->createCommand('SELECT DATABASE()')->queryScalar() !== ($demo ? 'hotel_management_demo':'hotel_management')) {
         throw new RuntimeException('Opening requires dev / hotel_management.');
     }
     $tx = HotelTransaction::begin();
@@ -86,7 +86,7 @@ function installOpening($previousDay)
             echo "Already installed. No changes.\n";
             return;
         }
-        foreach (['lost_items','users','customer_accounts','members','guest_profiles','room_types','rooms','orders',
+        foreach (['shift_reports','guest_notes','lost_items','users','customer_accounts','members','guest_profiles','room_types','rooms','orders',
                   'order_rooms','guests','service_records','expense_items','payments','bills','night_audits',
                   'daily_statements','daily_statement_items','customer_notifications','departure_feedback','operation_logs'] as $table) {
             if ($db->createCommand("SELECT 1 FROM `$table` LIMIT 1")->queryScalar()) {
@@ -94,7 +94,9 @@ function installOpening($previousDay)
             }
         }
         $data = require __DIR__ . '/seed/opening.php';
+        if ($demo) { $data = showcaseRoster($data); }
         $date = date('Y-m-d', strtotime($previousDay ? 'yesterday' : 'today'));
+        if ($demo) { $date = HotelDate::addDays($date, -35); }
         $db->createCommand()->update('hotel_business_state', ['open_business_date'=>$date], 'id=1');
         if (HotelDate::getOpenBusinessDate() !== $date) { throw new RuntimeException('Disable test_clock_override first.'); }
         $credentials = ["role\tusername\tpassword"];
@@ -106,6 +108,9 @@ function installOpening($previousDay)
             if ($role === 'admin') { $adminId = $id; }
         }
         openingRooms($data, $adminId);
+        if ((int)Yii::app()->db->createCommand('SELECT COUNT(*) FROM room_rate_rules')->queryScalar()===0) {
+            RatePolicyService::seedForTypes($adminId,$date);
+        }
         openingGuests($data['guests'], $adminId, $credentials);
         OperationLogService::recordSuccess('basic','opening_import','hotel_business_state',1,null,
             ['open_business_date'=>$date, 'admin_id'=>$adminId], Yii::app()->params['brand']['name'] . '开业基础资料导入');
@@ -131,5 +136,6 @@ function installOpening($previousDay)
     }
 }
 
+if (Yii::app()->params['hotel']['env'] === 'demo' && defined('HOTEL_SHOWCASE')) { return; }
 try { installOpening(in_array('--previous-day', $argv, true)); }
 catch (Throwable $e) { fwrite(STDERR, $e->getMessage() . PHP_EOL); exit(1); }

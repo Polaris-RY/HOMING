@@ -4,8 +4,8 @@ class HotelServiceRecord extends HotelBaseModel
     const TYPE_CLEANING = 'cleaning';
     const TYPE_MAINTENANCE = 'maintenance';
     const TYPE_MEAL = 'meal';
-    const TYPE_BUTLER = 'butler';
     const TYPE_CELEBRATION = 'celebration';
+    const TYPE_COMPLAINT = 'complaint';
 
     const SCENE_IN_STAY = 'in_stay';
     const SCENE_CHECKOUT_CLEANING = 'checkout_cleaning';
@@ -40,15 +40,15 @@ class HotelServiceRecord extends HotelBaseModel
     public function rules()
     {
         return array(
-            array('service_no, request_key, room_id, service_type, service_scene, description, priority, status, requested_by', 'required'),
-            array('service_type', 'in', 'range' => array(self::TYPE_CLEANING, self::TYPE_MAINTENANCE, self::TYPE_MEAL, self::TYPE_BUTLER, self::TYPE_CELEBRATION)),
+            array('service_no, request_key, service_type, service_scene, description, priority, status', 'required'),
+            array('service_type', 'in', 'range' => array(self::TYPE_CLEANING, self::TYPE_MAINTENANCE, self::TYPE_MEAL, self::TYPE_CELEBRATION, self::TYPE_COMPLAINT)),
             array('service_scene', 'in', 'range' => array(self::SCENE_IN_STAY, self::SCENE_CHECKOUT_CLEANING, self::SCENE_VACANT_ROOM)),
             array('priority', 'in', 'range' => array('normal', 'urgent')),
             array('status', 'in', 'range' => array(self::STATUS_PENDING, self::STATUS_PROCESSING, self::STATUS_COMPLETED, self::STATUS_CANCELLED)),
             array('scheduled_time', 'length', 'max' => 20),
             array('description, result_note', 'length', 'max' => 1000),
             array('service_no, request_key', 'unique'),
-            array('order_room_id, assigned_to, started_at, completed_at, cancelled_at, handled_by', 'safe'),
+            array('room_id, order_room_id, assigned_to, started_at, completed_at, cancelled_at, handled_by, complaint_type, problem_location, photo_path, requested_customer_id, customer_visible', 'safe'),
         );
     }
 
@@ -58,8 +58,8 @@ class HotelServiceRecord extends HotelBaseModel
             self::TYPE_CLEANING => '客房清扫',
             self::TYPE_MAINTENANCE => '工程维修',
             self::TYPE_MEAL => '送餐服务',
-            self::TYPE_BUTLER => '管家服务',
             self::TYPE_CELEBRATION => '礼遇布置',
+            self::TYPE_COMPLAINT => '客户投诉',
         );
     }
 

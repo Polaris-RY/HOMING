@@ -8,7 +8,8 @@ foreach ($tables as $table) { $before[$table] = $pdo->query('SELECT COUNT(*) FRO
 migrateHotelV2($pdo, Yii::app()->params['hotel']['business']['initial_business_date']);
 foreach ($tables as $table) {
     if ($pdo->query('SELECT COUNT(*) FROM `' . $table . '`')->fetchColumn() !== $before[$table]) {
-        exit("FAIL migration changed row count: {$table}\n");
+        fwrite(STDERR,"FAIL migration changed row count: {$table}\n");
+        exit(1);
     }
 }
 echo "PASS repeated migration preserves rows in all " . count($tables) . " tables.\n";

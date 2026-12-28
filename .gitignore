@@ -6,13 +6,11 @@
 !/CONTRIBUTING.md
 !/docs/
 !/.github/
-/.github/modernize/
+/.github/*
+!/.github/workflows/
 !/hsytt/
-!/项目协作/
-/项目协作/*
-!/项目协作/*.md
-!/项目协作/验收执行表.csv
-/项目协作/开发手册.md
+# 课程资料、组内分工和私发说明仅在本地保留。
+/项目协作/
 
 /hsytt/*
 !/hsytt/hotel.php
@@ -43,6 +41,8 @@
 /hsytt/admin/views/layouts/*
 !/hsytt/admin/views/layouts/hotel.php
 !/hsytt/admin/views/layouts/hotel_portal.php
+!/hsytt/admin/views/layouts/hotel_search.php
+!/hsytt/admin/views/layouts/hotel_pager.php
 /hsytt/include/*
 !/hsytt/include/hotel_config.example.php
 !/hsytt/include/hotel_runtime_config.php
@@ -52,6 +52,11 @@
 !/hsytt/static/hotel/
 /hsytt/database/schema/002_hotel_management_test.sql
 /hsytt/database/*.sql
+/hsytt/database/unify.php
+/hsytt/static/hotel/photos/image.png
+/hsytt/runtime/
+/hsytt/uploads/
+/hsytt/database/tests/*.txt
 
 # 不提交本机配置、数据库实例、会话、导出和开发工具缓存。
 hotel_config.php
@@ -74,3 +79,6 @@ node_modules/
 Thumbs.db
 .DS_Store
 ~$*
+*.docx
+*.xlsx
+*.sql.gz

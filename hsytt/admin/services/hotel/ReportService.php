@@ -4,18 +4,28 @@
  */
 class ReportService
 {
+    private const INITIAL_BOOKING = "o.status<>'cancelled' AND s.status<>'cancelled' AND s.segment_reason='initial'";
+
+    private static function enabledRoomCount()
+    {
+        return (int)Yii::app()->db->createCommand('SELECT COUNT(*) FROM rooms WHERE is_enabled=1')->queryScalar();
+    }
+
+    private static function occupancyRate($occupied, $capacity)
+    {
+        return $capacity > 0 ? round(100 * $occupied / $capacity, 1) : 0.0;
+    }
+
     /**
      * 首页看板聚合数据（全部来自真实数据库，按角色裁剪敏感金额）
      */
     public static function getDashboardData(HotelUser $staff)
     {
         $openDate = HotelDate::getOpenBusinessDate();
-        $enabledRooms = (int)Yii::app()->db->createCommand('SELECT COUNT(*) FROM rooms WHERE is_enabled=1')->queryScalar();
+        $enabledRooms = self::enabledRoomCount();
         $occupiedRooms = (int)Yii::app()->db->createCommand(
             "SELECT COUNT(DISTINCT room_id) FROM order_rooms WHERE status='active'"
         )->queryScalar();
-        $occupancyRate = $enabledRooms > 0 ? round(($occupiedRooms / $enabledRooms) * 100, 1) : 0.0;
-
         list($arrivalsToday, $arrivingCount, $departingCount, $pendingArrivalCount, $timelineServices, $pendingServiceCount, $celebrationCount) = self::operationalDashboard($openDate);
 
         $floorStats = Yii::app()->db->createCommand(
@@ -26,7 +36,7 @@ class ReportService
              GROUP BY floor ORDER BY CAST(floor AS UNSIGNED) DESC, floor DESC"
         )->queryAll();
 
-        $canSeeMoney = in_array($staff->role, array(HotelUser::ROLE_MANAGER, HotelUser::ROLE_RECEPTION, HotelUser::ROLE_ADMIN), true);
+        $canSeeMoney = HotelAuth::can('billing.view',$staff);
         $todayRevenue = $canSeeMoney ? self::getRevenueBetween($openDate, $openDate) : null;
         $adr = ($canSeeMoney && $occupiedRooms > 0) ? self::getAverageDailyRate($openDate) : '0.00';
 
@@ -34,7 +44,7 @@ class ReportService
             'open_business_date' => $openDate,
             'enabled_rooms' => $enabledRooms,
             'occupied_rooms' => $occupiedRooms,
-            'occupancy_rate' => $occupancyRate,
+            'occupancy_rate' => self::occupancyRate($occupiedRooms, $enabledRooms),
             'arriving_count' => $arrivingCount,
             'departing_count' => $departingCount,
             'pending_arrival_count' => $pendingArrivalCount,
@@ -48,38 +58,21 @@ class ReportService
         );
     }
 
-    /**
-     * 经营报表区间汇总（入住率按当前启用客房总数作分母，明确返回口径）
-     */
+    public static function validPeriod($start, $end)
+    {
+        return HotelDate::isValidDate($start) && HotelDate::isValidDate($end) && $start <= $end
+            && HotelDate::nightsBetween($start,$end) <= 365;
+    }
+
+    /** 用同一份每日数据生成明细与区间合计，包含没有消费的营业日。 */
     public static function getPeriodReport($startDate, $endDate)
     {
-        if (!HotelDate::isValidDate($startDate) || !HotelDate::isValidDate($endDate) || $startDate > $endDate) {
-            throw new HotelException('报表日期范围非法', 422);
-        }
-        $enabledRooms = (int)Yii::app()->db->createCommand('SELECT COUNT(*) FROM rooms WHERE is_enabled=1')->queryScalar();
-
-        $dailyRows = array();
-        $cur = $startDate;
-        while ($cur <= $endDate) {
-            $occupied = (int)Yii::app()->db->createCommand(
-                "SELECT COUNT(DISTINCT room_id) FROM order_rooms
-                 WHERE status IN ('active', 'ended')
-                   AND planned_start_date <= :d AND planned_end_date > :d"
-            )->queryScalar(array(':d' => $cur));
-            $rate = $enabledRooms > 0 ? round(($occupied / $enabledRooms) * 100, 1) : 0.0;
-            $rev = self::getRevenueByCategory($cur, $cur);
-            $dailyRows[] = array(
-                'business_date' => $cur,
-                'occupied_rooms' => $occupied,
-                'enabled_rooms' => $enabledRooms,
-                'occupancy_rate' => $rate,
-                'room_revenue' => $rev['room'],
-                'food_revenue' => $rev['food'],
-                'misc_revenue' => $rev['misc'],
-                'settlement_adjustment' => $rev['adjustment'],
-                'total_revenue' => $rev['total'],
-            );
-            $cur = HotelDate::addDays($cur, 1);
+        if (!self::validPeriod($startDate,$endDate)) { throw new HotelException('报表日期范围非法', 422); }
+        $enabledRooms = self::enabledRoomCount();
+        $dailyRows = self::dailyReport($startDate, $endDate, $enabledRooms);
+        $total = '0.00';
+        foreach ($dailyRows as $day) {
+            $total = HotelMoney::add($total, $day['total_revenue']);
         }
 
         list($receipt, $refund, $settledTotal) = self::periodCashFlow($startDate, $endDate);
@@ -89,7 +82,8 @@ class ReportService
             'end_date' => $endDate,
             'denominator_note' => "当前启用客房总数（{$enabledRooms} 间）",
             'daily' => $dailyRows,
-            'total_revenue' => self::getRevenueBetween($startDate, $endDate),
+            'occupancy_rate'=>self::occupancyRate(array_sum(array_column($dailyRows,'occupied_rooms')), $enabledRooms*count($dailyRows)),
+            'total_revenue' => $total,
             'receipt_total' => $receipt,
             'refund_total' => $refund,
             'net_cash_flow' => HotelMoney::sub($receipt, $refund),
@@ -100,35 +94,111 @@ class ReportService
     /**
      * 历史住客查询（支持姓名/手机号/订单号/日期，默认证件脱敏，不因换房重复计次）
      */
-    public static function searchGuestHistory($keyword = '', $startDate = '', $endDate = '')
+    public static function searchGuestHistory($keyword = '', $startDate = '', $endDate = '', $filters = [], &$paging = null)
     {
+        $paging ??= HotelSearch::page(1);
         $params = array();
         $where = array('1=1');
         if ($keyword !== '') {
-            $where[] = "(o.order_no LIKE :kw OR o.contact_name LIKE :kw OR o.contact_phone LIKE :kw OR g.name LIKE :kw OR g.phone LIKE :kw)";
-            $params[':kw'] = '%' . $keyword . '%';
+            $where[] = HotelSearch::orderCondition();
+            $params[':kw'] = HotelSearch::like($keyword);
         }
-        if ($startDate !== '' && HotelDate::isValidDate($startDate)) {
-            $where[] = "o.planned_checkin_date >= :sd";
+        $dateColumn = ['created'=>'o.created_at','arrival'=>'o.planned_checkin_date','checked_in'=>'o.actual_checkin_at',
+            'settled'=>'b.settled_at'][$filters['basis'] ?? 'arrival'] ?? 'o.planned_checkin_date';
+        if ($startDate !== '') {
+            $where[] = "$dateColumn >= :sd";
             $params[':sd'] = $startDate;
         }
-        if ($endDate !== '' && HotelDate::isValidDate($endDate)) {
-            $where[] = "o.planned_checkin_date <= :ed";
-            $params[':ed'] = $endDate;
+        if ($endDate !== '') {
+            $where[] = "$dateColumn < :ed";
+            $params[':ed'] = HotelDate::addDays($endDate,1);
+        }
+        if (!empty($filters['type_id'])) {
+            $where[] = 'EXISTS (SELECT 1 FROM order_rooms s WHERE s.order_id=o.id AND s.room_type_id=:type AND '
+                . self::INITIAL_BOOKING . ')';
+            $params[':type'] = $filters['type_id'];
+        }
+        if (($filters['status'] ?? '') === 'settled') {
+            $where[] = "b.status='settled'";
+        } elseif (!empty($filters['status'])) {
+            $where[] = 'o.status=:status';
+            $params[':status'] = $filters['status'];
         }
         $sql = "SELECT o.id AS order_id, o.order_no, o.order_type, o.group_name, o.contact_name, o.contact_phone,
-                       o.planned_checkin_date, o.planned_checkout_date, o.status AS order_status,
-                       GROUP_CONCAT(DISTINCT CONCAT(seg.room_no_snapshot, '(', seg.room_type_name_snapshot, ')') ORDER BY seg.id SEPARATOR ' -> ') AS rooms_trace,
-                       GROUP_CONCAT(DISTINCT CONCAT(g.name, ' ', g.document_no_masked) SEPARATOR '、') AS guests_masked,
+                       o.planned_checkin_date,o.planned_checkout_date,o.status AS order_status,o.created_at,o.actual_checkin_at,o.actual_checkout_at,
+                       o.cancelled_at,b.bill_no,b.settled_at,b.net_received_total,
                        COALESCE(b.receivable_total, (SELECT COALESCE(SUM(e.receivable_amount), 0) FROM expense_items e WHERE e.order_id = o.id)) AS total_receivable
                 FROM orders o
-                LEFT JOIN order_rooms seg ON seg.order_id = o.id
-                LEFT JOIN guests g ON g.order_room_id = seg.id
                 LEFT JOIN bills b ON b.order_id = o.id
                 WHERE " . implode(' AND ', $where) . "
-                GROUP BY o.id
-                ORDER BY o.id DESC LIMIT 100";
-        return Yii::app()->db->createCommand($sql)->queryAll(true, $params);
+                ORDER BY o.id DESC";
+        $rows = HotelSearch::queryPage($sql, $params, $paging);
+        $segments = ReservationService::segmentsByOrder(array_column($rows,'order_id'), true);
+        foreach ($rows as &$row) {
+            $rooms = $guests = [];
+            foreach ($segments[$row['order_id']] ?? [] as $s) {
+                $reason = ['room_change'=>'换至 ', 'extension'=>'续住 '][$s['segment_reason']] ?? '';
+                $rooms[$s['id']] = $reason . ($s['room_no_snapshot'] ?: '待分房') . ' · ' . $s['room_type_name_snapshot'];
+                if ($s['name']) { $guests[] = $s['name'].' '.$s['document_no_masked']; }
+            }
+            $row['rooms_trace'] = implode('、',$rooms);
+            $row['guests_masked'] = implode('、',array_unique($guests));
+        }
+        return $rows;
+    }
+
+    public static function revenueLines($date)
+    {
+        return Yii::app()->db->createCommand("SELECT e.expense_no,e.item_name,e.receivable_amount,e.source,
+            o.order_no,o.id order_id,s.room_no_snapshot,a.audit_no,w.service_no,u.real_name
+            FROM expense_items e JOIN orders o ON o.id=e.order_id
+            LEFT JOIN order_rooms s ON s.id=e.order_room_id LEFT JOIN night_audits a ON a.id=e.night_audit_id
+            LEFT JOIN service_records w ON w.id=e.service_record_id JOIN users u ON u.id=e.created_by
+            WHERE e.business_date=:day ORDER BY e.id")->queryAll(true,[':day'=>$date]);
+    }
+
+    public static function turnover($start,$end)
+    {
+        return Yii::app()->db->createCommand("SELECT w.service_type,COUNT(*) tasks,
+            ROUND(AVG(TIMESTAMPDIFF(SECOND,w.created_at,w.started_at))/60,1) waiting,
+            ROUND(AVG(TIMESTAMPDIFF(SECOND,w.started_at,w.completed_at))/60,1) handling,
+            ROUND(AVG(TIMESTAMPDIFF(SECOND,COALESCE(s.actual_checkout_at,w.created_at),w.completed_at))/60,1) turnaround
+            FROM service_records w LEFT JOIN order_rooms s ON s.id=w.order_room_id AND w.service_type='cleaning'
+            WHERE w.status='completed' AND w.completed_at>=:start AND w.completed_at<:end
+            AND (w.service_type='maintenance' OR (w.service_type='cleaning' AND w.service_scene='checkout_cleaning' AND s.actual_checkout_at IS NOT NULL))
+            GROUP BY w.service_type")->queryAll(true,[':start'=>$start,':end'=>HotelDate::addDays($end,1)]);
+    }
+
+    /** 一笔订单的同一房型只计一单。只看初始预订，换房和续住不增加预订数。 */
+    public static function roomTypeSales($start, $end, $basis = 'arrival')
+    {
+        $column = $basis === 'created' ? 'o.created_at' : 'o.planned_checkin_date';
+        $rows = Yii::app()->db->createCommand("SELECT s.room_type_id, rt.type_name,
+                COUNT(DISTINCT o.id) AS orders, COUNT(*) AS rooms,
+                COUNT(DISTINCT IF(o.source='online',o.id,NULL)) AS online_orders
+            FROM orders o JOIN order_rooms s ON s.order_id=o.id
+            JOIN room_types rt ON rt.id=s.room_type_id
+            WHERE " . self::INITIAL_BOOKING . "
+                AND $column>=:start AND $column<:until
+            GROUP BY s.room_type_id,rt.type_name ORDER BY orders DESC,rooms DESC,s.room_type_id")
+            ->queryAll(true, [':start'=>$start, ':until'=>HotelDate::addDays($end,1)]);
+        $rank = 0;
+        foreach ($rows as $i=>&$row) {
+            if (!$i || $row['orders'] !== $rows[$i-1]['orders']) { $rank = $i+1; }
+            $row['rank'] = $rank;
+        }
+        return $rows;
+    }
+
+    /** 实际入账与预订分开统计，冲销同时扣回间夜与金额。 */
+    public static function postedRoomSales($start, $end)
+    {
+        return Yii::app()->db->createCommand("SELECT rt.type_name, SUM(IF(e.entry_type='reversal',-1,1)) room_nights,
+                SUM(e.receivable_amount) revenue,
+                ROUND(SUM(e.receivable_amount)/NULLIF(SUM(IF(e.entry_type='reversal',-1,1)),0),2) adr
+            FROM expense_items e JOIN order_rooms s ON s.id=e.order_room_id JOIN room_types rt ON rt.id=s.room_type_id
+            WHERE e.category='room' AND e.business_date BETWEEN :start AND :end
+            GROUP BY rt.id,rt.type_name ORDER BY revenue DESC,rt.id")->queryAll(true, [':start'=>$start, ':end'=>$end]);
     }
 
     private static function getRevenueBetween($startDate, $endDate)
@@ -139,21 +209,37 @@ class ReportService
         return HotelMoney::normalize($val);
     }
 
-    private static function getRevenueByCategory($startDate, $endDate)
+    private static function dailyReport($start, $end, $enabledRooms)
     {
-        $rows = Yii::app()->db->createCommand(
-            "SELECT category, COALESCE(SUM(receivable_amount), 0) AS amt
-             FROM expense_items WHERE business_date BETWEEN :s AND :e GROUP BY category"
-        )->queryAll(true, array(':s' => $startDate, ':e' => $endDate));
-        $out = array('room' => '0.00', 'food' => '0.00', 'misc' => '0.00', 'adjustment'=>'0.00', 'total' => '0.00');
-        foreach ($rows as $r) {
-            $amt = HotelMoney::normalize($r['amt']);
-            if (isset($out[$r['category']])) {
-                $out[$r['category']] = $amt;
-            }
-            $out['total'] = HotelMoney::add($out['total'], $amt);
+        $params = [':start'=>$start, ':end'=>$end];
+        // 住宿分段与费用分别汇总，避免同一房间有多笔费用时重复计数。
+        $days = Yii::app()->db->createCommand("WITH RECURSIVE dates AS (
+                SELECT CAST(:start AS DATE) AS d
+                UNION ALL SELECT DATE_ADD(d, INTERVAL 1 DAY) FROM dates WHERE d < :end
+            ) SELECT d, COUNT(DISTINCT s.room_id) AS occupied FROM dates
+            LEFT JOIN order_rooms s ON s.status IN ('active','ended') AND s.planned_start_date<=d AND s.planned_end_date>d
+            GROUP BY d ORDER BY d")->queryAll(true, $params);
+        $charges = Yii::app()->db->createCommand("SELECT business_date, category, SUM(receivable_amount) amount
+            FROM expense_items WHERE business_date BETWEEN :start AND :end GROUP BY business_date, category")
+            ->queryAll(true, $params);
+        $daily = [];
+        foreach ($days as $day) {
+            $occupied = (int)$day['occupied'];
+            $daily[$day['d']] = [
+                'business_date'=>$day['d'], 'occupied_rooms'=>$occupied, 'enabled_rooms'=>$enabledRooms,
+                'occupancy_rate'=>self::occupancyRate($occupied,$enabledRooms),
+                'room_revenue'=>'0.00', 'food_revenue'=>'0.00', 'misc_revenue'=>'0.00',
+                'settlement_adjustment'=>'0.00', 'total_revenue'=>'0.00',
+            ];
         }
-        return $out;
+        $columns = ['room'=>'room_revenue','food'=>'food_revenue','misc'=>'misc_revenue','adjustment'=>'settlement_adjustment'];
+        foreach ($charges as $charge) {
+            $date = $charge['business_date'];
+            $column = $columns[$charge['category']] ?? null;
+            if ($column) { $daily[$date][$column] = HotelMoney::normalize($charge['amount']); }
+            $daily[$date]['total_revenue'] = HotelMoney::add($daily[$date]['total_revenue'], $charge['amount']);
+        }
+        return array_values($daily);
     }
 
     private static function getAverageDailyRate($date)
@@ -173,15 +259,11 @@ class ReportService
              GROUP BY o.id ORDER BY o.expected_arrival_time ASC, o.id ASC LIMIT 10"
         )->queryAll(true, array(':d' => $openDate));
 
-        $arrivingCount = (int)Yii::app()->db->createCommand(
-            "SELECT COUNT(*) FROM orders WHERE planned_checkin_date = :d AND status IN ('reserved', 'checked_in')"
-        )->queryScalar(array(':d' => $openDate));
-        $departingCount = (int)Yii::app()->db->createCommand(
-            "SELECT COUNT(*) FROM orders WHERE planned_checkout_date = :d AND status IN ('checked_in', 'checked_out')"
-        )->queryScalar(array(':d' => $openDate));
-        $pendingArrivalCount = (int)Yii::app()->db->createCommand(
-            "SELECT COUNT(*) FROM orders WHERE planned_checkin_date = :d AND status = 'reserved'"
-        )->queryScalar(array(':d' => $openDate));
+        $counts = Yii::app()->db->createCommand("SELECT
+            SUM(planned_checkin_date=:d AND status IN ('reserved','checked_in')) arrivals,
+            SUM(planned_checkout_date=:d AND status IN ('checked_in','checked_out')) departures,
+            SUM(planned_checkin_date=:d AND status='reserved') pending
+            FROM orders WHERE planned_checkin_date=:d OR planned_checkout_date=:d")->queryRow(true,[':d'=>$openDate]);
 
         $timelineServices = Yii::app()->db->createCommand(
             "SELECT sr.*, r.room_no, u.real_name AS assignee_name
@@ -192,14 +274,11 @@ class ReportService
              ORDER BY COALESCE(sr.scheduled_time, '99:99') ASC, sr.id ASC LIMIT 8"
         )->queryAll();
 
-        $pendingServiceCount = (int)Yii::app()->db->createCommand(
-            "SELECT COUNT(*) FROM service_records WHERE status IN ('pending', 'processing')"
-        )->queryScalar();
-        $celebrationCount = (int)Yii::app()->db->createCommand(
-            "SELECT COUNT(*) FROM service_records WHERE service_type='celebration' AND status IN ('pending', 'processing')"
-        )->queryScalar();
+        $work = Yii::app()->db->createCommand("SELECT COUNT(*) total, SUM(service_type='celebration') celebrations
+            FROM service_records WHERE status IN ('pending','processing')")->queryRow();
 
-        return array($arrivalsToday, $arrivingCount, $departingCount, $pendingArrivalCount, $timelineServices, $pendingServiceCount, $celebrationCount);
+        return [$arrivalsToday, (int)$counts['arrivals'], (int)$counts['departures'], (int)$counts['pending'],
+            $timelineServices, (int)$work['total'], (int)$work['celebrations']];
     }
     private static function periodCashFlow($startDate, $endDate)
     {

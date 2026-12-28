@@ -7,18 +7,19 @@ $stLabels = HotelServiceRecord::statusLabels();
 ?>
 <div class="topbar">
   <div>
-    <div class="eyebrow">Room &amp; Butler Services</div>
+    <div class="eyebrow">Room Services</div>
     <h1>客房服务工单</h1>
   </div>
   <div class="row">
-    <a class="btn <?php echo $statusFilter === '' ? 'btn-dark' : 'btn-ghost'; ?> btn-sm" href="<?php echo $this->createUrl('hotelService/index'); ?>">全部</a>
-    <a class="btn <?php echo $statusFilter === 'pending' ? 'btn-dark' : 'btn-ghost'; ?> btn-sm" href="<?php echo $this->createUrl('hotelService/index', array('status' => 'pending')); ?>">待处理</a>
-    <a class="btn <?php echo $statusFilter === 'processing' ? 'btn-dark' : 'btn-ghost'; ?> btn-sm" href="<?php echo $this->createUrl('hotelService/index', array('status' => 'processing')); ?>">处理中</a>
-    <a class="btn <?php echo $statusFilter === 'completed' ? 'btn-dark' : 'btn-ghost'; ?> btn-sm" href="<?php echo $this->createUrl('hotelService/index', array('status' => 'completed')); ?>">已完成</a>
+    <?php foreach ([''=>'全部'] + $stLabels as $status=>$label): ?>
+      <a class="btn <?= $statusFilter===$status?'btn-dark':'btn-ghost' ?> btn-sm" href="<?= CHtml::encode($this->createUrl('hotelService/index',['room_id'=>$selectedRoom->id ?? 0,'status'=>$status,'q'=>$q])) ?>#serviceList"><?= $label ?></a>
+    <?php endforeach; ?>
   </div>
 </div>
 
 <div id="srvNotice"></div>
+<?php $serviceFilters=['room_id'=>$selectedRoom->id ?? 0,'status'=>$statusFilter];
+$this->renderPartial('//layouts/hotel_search',['keyword'=>$q,'hint'=>'工单号 / 房号 / 类型 / 内容 / 经办人 / 日期','params'=>$serviceFilters,'anchor'=>'serviceList']); ?>
 
 <?php if ($preferences): ?>
 <div class="panel">
@@ -42,7 +43,7 @@ $stLabels = HotelServiceRecord::statusLabels();
       <label>客房</label>
       <select name="room_id" required>
         <?php foreach ($rooms as $r): ?>
-          <option value="<?php echo (int)$r->id; ?>"><?php echo CHtml::encode($r->room_no . ' · ' . HotelRoom::statusLabels()[$r->current_status]); ?></option>
+          <option value="<?= (int)$r->id ?>" <?= $selectedRoom && $selectedRoom->id==$r->id?'selected':'' ?>><?= CHtml::encode($r->room_no.' · '.$r->pmsLabel) ?></option>
         <?php endforeach; ?>
       </select>
     </div>
@@ -64,30 +65,26 @@ $stLabels = HotelServiceRecord::statusLabels();
     <div class="fgroup">
       <label>服务场景</label>
       <select name="service_scene">
-        <option value="in_stay">住中服务（不改房态）</option>
+        <option value="in_stay">住中服务（保留在住）</option>
         <option value="vacant_room">空房维护</option>
       </select>
     </div>
     <div class="fgroup"><label>计划执行时间</label><input name="scheduled_time" placeholder="如 18:00" /></div>
     <div class="fgroup"><label>优先级</label><select name="priority"><option value="normal">普通</option><option value="urgent">加急</option></select></div>
-    <div class="fgroup"><label>指派给</label>
-      <select name="assigned_to">
-        <option value="">未指派</option>
-        <?php foreach ($housekeepers as $hk): ?><option value="<?php echo (int)$hk->id; ?>"><?php echo CHtml::encode($hk->real_name); ?></option><?php endforeach; ?>
-      </select>
-    </div>
     <div class="fgroup"><label>服务内容 / 故障描述</label><input name="description" required /></div>
     <div class="fgroup" style="justify-content:flex-end"><button type="submit" class="btn btn-primary">提交工单</button></div>
   </form>
 </details>
 <?php endif; ?>
 
-<div class="panel scroll">
-  <div class="phead"><h2>工单列表</h2><small>送餐完成后，由前台核实记账。</small></div>
+<div class="panel" id="serviceList">
+  <div class="phead"><h2>工单列表<?= $selectedRoom ? CHtml::encode(' · '.$selectedRoom->room_no.' · '.$selectedRoom->pmsLabel) : '' ?></h2>
+    <?php if ($selectedRoom): ?><a class="trace-link" href="<?= $this->createUrl('hotelService/index') ?>">显示全部房间</a><?php endif; ?>
+  </div>
   <?php if (empty($records)): ?>
     <div class="empty">暂无服务工单</div>
   <?php else: ?>
-    <table class="tbl">
+    <div class="scroll"><table class="tbl">
       <thead><tr><th>工单号 / 计划时间</th><th>房号</th><th>类型 / 场景</th><th>内容</th><th>状态 / 经办</th><th>操作</th></tr></thead>
       <tbody>
         <?php foreach ($records as $sr): ?>
@@ -96,8 +93,12 @@ $stLabels = HotelServiceRecord::statusLabels();
             <td><?php echo CHtml::encode($sr->room ? $sr->room->room_no : '-'); ?></td>
             <td><?php if ($sr->priority==='urgent'): ?><span class="tag tag-danger">加急</span><?php endif; ?>
               <?php echo CHtml::encode(($typeLabels[$sr->service_type] ?? $sr->service_type) . ' / ' . (['in_stay'=>'住中','checkout_cleaning'=>'离店','vacant_room'=>'空房'][$sr->service_scene] ?? '其他')); ?></td>
-            <td><?php echo CHtml::encode($sr->description); ?><?php echo $sr->result_note ? ('<br/><span style="font-size:11px;color:var(--muted)">结果：' . CHtml::encode($sr->result_note) . '</span>') : ''; ?></td>
-            <td><span class="tag <?php echo $sr->status === 'completed' ? 'tag-sage' : ($sr->status === 'pending' ? 'tag-gold' : ''); ?>"><?php echo CHtml::encode($stLabels[$sr->status] ?? $sr->status); ?></span></td>
+            <td><?php if ($sr->complaint_type): ?><span class="tag tag-gold"><?= CHtml::encode(['maintenance'=>'维修','cleaning'=>'清扫','other'=>'其他'][$sr->complaint_type] ?? $sr->complaint_type) ?></span><?php endif; ?>
+              <?php if ($sr->problem_location): ?><b><?= CHtml::encode($sr->problem_location) ?></b><br><?php endif; ?>
+              <?php echo CHtml::encode($sr->description); ?><?php if ($sr->photo_path): ?><br><a class="trace-link" target="_blank" href="<?= CHtml::encode(Yii::app()->request->baseUrl.$sr->photo_path) ?>">查看客户图片 ↗</a><?php endif; ?>
+              <?php echo $sr->result_note ? ('<br/><span style="font-size:11px;color:var(--muted)">结果：' . CHtml::encode($sr->result_note) . '</span>') : ''; ?></td>
+            <td><span class="tag"><?= CHtml::encode($stLabels[$sr->status] ?? $sr->status) ?></span> <?= CHtml::encode($sr->handler->real_name ?? '') ?>
+              <details><summary>处理时间</summary>提交 <?= CHtml::encode($sr->created_at) ?><br>接单 <?= CHtml::encode($sr->started_at ?: '—') ?><br>结束 <?= CHtml::encode($sr->completed_at ?: $sr->cancelled_at ?: '—') ?></details></td>
             <td>
               <div class="row">
                 <?php if ($canHandle && $sr->status === 'pending'): ?>
@@ -106,7 +107,7 @@ $stLabels = HotelServiceRecord::statusLabels();
                 <?php if ($canHandle && in_array($sr->status, array('pending', 'processing'), true)): ?>
                   <button type="button" class="btn btn-primary btn-sm js-complete" data-id="<?php echo (int)$sr->id; ?>" data-type="<?php echo CHtml::encode($sr->service_type); ?>">完成</button>
                 <?php endif; ?>
-                <?php if ($canCancel && in_array($sr->status, array('pending', 'processing'), true)): ?>
+                <?php if ($canCancel && $sr->service_scene!=='checkout_cleaning' && in_array($sr->status, array('pending', 'processing'), true)): ?>
                   <button type="button" class="btn btn-ghost btn-sm js-cancel" data-id="<?php echo (int)$sr->id; ?>">取消</button>
                 <?php endif; ?>
                 <?php if ($canHandle && $sr->service_scene === 'checkout_cleaning' && $sr->service_type === 'cleaning'
@@ -126,20 +127,16 @@ $stLabels = HotelServiceRecord::statusLabels();
           </tr>
         <?php endforeach; ?>
       </tbody>
-    </table>
+    </table></div>
   <?php endif; ?>
+  <?php $this->renderPartial('//layouts/hotel_pager',['paging'=>$paging,'params'=>$serviceFilters+['q'=>$q],'anchor'=>'serviceList']); ?>
 </div>
 
 <script>
-document.querySelectorAll('.js-found').forEach(function(form){
-  var key = HotelApp.newRequestKey('found');
-  form.onsubmit = function(e){
-    e.preventDefault();
-    var data = Object.fromEntries(new FormData(form)); data.request_key = key;
-    HotelApp.postJson('<?php echo $this->createUrl('hotelService/lostItem'); ?>', data,
-      {button:form.querySelector('button'),notice:form.querySelector('[role=status]')})
-      .then(function(){ form.reset(); key = HotelApp.newRequestKey('found'); }).catch(function(){});
-  };
+document.querySelectorAll('.js-found').forEach(form => {
+  HotelApp.bindJsonForm(form, '<?= $this->createUrl('hotelService/lostItem') ?>', {
+    notice: form.querySelector('[role=status]'), keyPrefix: 'found', onSuccess: () => form.reset()
+  });
 });
 var srvForm = document.getElementById('srvForm');
 if (srvForm) {
@@ -156,15 +153,8 @@ if (srvForm) {
   }
   sf.room_id.onchange = syncRoom;
   syncRoom();
-  srvForm.addEventListener('submit', function(e){
-    e.preventDefault();
-    var p = {};
-    new FormData(srvForm).forEach(function(v,k){ p[k]=v; });
-    HotelApp.postJson('<?php echo $this->createUrl('hotelService/create'); ?>', p, {
-      button: srvForm.querySelector('button[type="submit"]'),
-      notice: document.getElementById('srvNotice'),
-      keyPrefix: 'srv'
-    }).then(function(){ setTimeout(function(){ location.reload(); }, 500); }).catch(function(){});
+  HotelApp.bindJsonForm(srvForm, '<?= $this->createUrl('hotelService/create') ?>', {
+    notice: document.getElementById('srvNotice'), keyPrefix: 'srv'
   });
 }
 document.querySelectorAll('.js-start').forEach(function(b){
@@ -178,12 +168,15 @@ document.querySelectorAll('.js-complete').forEach(function(b){
     var note = window.prompt('请输入处理结果备注：', '已按标准完成');
     if (note === null) return;
     var needsClean = false;
+    var amount = b.dataset.type==='meal' ? window.prompt('确认本次送餐收费金额（免费填 0，完成后自动记入房账）') : '0';
+    if (amount===null || amount.trim()==='') return;
     if (b.getAttribute('data-type') === 'maintenance') {
-      needsClean = window.confirm('维修完成后是否需要先转入待清洁（确定=转待清洁，取消=直接核对恢复空闲）？');
+      needsClean = window.confirm('维修后是否需要清扫？确定会安排清扫，取消则保留原清洁状态。');
     }
     HotelApp.postJson('<?php echo $this->createUrl('hotelService/complete'); ?>', {
       service_id: b.getAttribute('data-id'),
       result_note: note,
+      amount: amount.trim(),
       needs_cleaning: needsClean ? 1 : 0
     }, {button:b, notice:srvNotice}).then(function(){ setTimeout(function(){ location.reload(); }, 500); }).catch(function(){});
   });

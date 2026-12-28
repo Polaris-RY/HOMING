@@ -7,7 +7,11 @@ if ($path === '/' || $path === '/hotel.php') {
     require dirname(__DIR__) . '/hotel.php';
     return true;
 }
-if (preg_match('#^/static/hotel/[a-zA-Z0-9_/.-]+\.(css|js|png|jpg|jpeg|gif|svg|woff2?)$#', $path)
+if (preg_match('#^/static/hotel/[a-zA-Z0-9_/.-]+\.(css|js|png|jpg|jpeg|webp|gif|svg|woff2?)$#', $path)
+    && strpos($path, '..') === false) {
+    return false;
+}
+if (preg_match('#^/uploads/[a-zA-Z0-9_.-]+\.(png|jpg|jpeg|webp)$#', $path)
     && strpos($path, '..') === false) {
     return false;
 }

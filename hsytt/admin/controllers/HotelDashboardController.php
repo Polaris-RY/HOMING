@@ -6,6 +6,8 @@ class HotelDashboardController extends HotelBaseController
 {
     public function actionIndex()
     {
+        $home = ['admin'=>'hotelAdmin','marketing'=>'hotelProfile','housekeeping'=>'hotelService'];
+        if (isset($home[$this->currentStaff->role])) { $this->redirect([$home[$this->currentStaff->role].'/index']); }
         $staff = $this->requirePerm('dashboard.view');
         $this->pageTitle = '总览';
         $data = ReportService::getDashboardData($staff);
@@ -20,19 +22,14 @@ class HotelDashboardController extends HotelBaseController
 
     public function actionLostItem()
     {
-        $staff = $this->requirePerm('stay.write');
-        $p = $this->getRequestPayload();
-        try {
-            LostItemService::advance((int)($p['id'] ?? 0), $p['action'] ?? '', $staff->id);
-            $this->renderJsonSuccess(null, '遗留物品记录已更新');
-        } catch (Exception $e) { $this->respondException($e); }
+        $this->runStaffAction('stay.write', static function ($p,$id) {
+            LostItemService::advance((int)($p['id'] ?? 0), $p['action'] ?? '', $id);
+        }, '遗留物品记录已更新');
     }
 
     public function actionCelebrate()
     {
-        $staff = $this->requirePerm('stay.write');
-        $p = $this->getRequestPayload();
-        try { $this->renderJsonSuccess(GuestCareService::celebrate($p['key'] ?? '', $staff->id), '礼遇工单已安排'); }
-        catch (Exception $e) { $this->respondException($e); }
+        $this->runStaffAction('profile.write', static fn($p,$id) =>
+            GuestCareService::celebrate($p['key'] ?? '', $id), '礼遇工单已安排');
     }
 }

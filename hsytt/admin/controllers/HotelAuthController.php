@@ -22,16 +22,17 @@ class HotelAuthController extends HotelBaseController
             $payload = $this->getRequestPayload();
             try {
                 $user = HotelAuth::loginStaff($payload['username'] ?? '', $payload['password'] ?? '');
+                $landing = $user->role==='reception' ? 'hotelRoomStatus/index' : 'hotelDashboard/index';
                 OperationLogService::recordSuccess('auth', 'staff_login', 'users', $user->id, null, array('role' => $user->role), '员工登录成功');
                 if ($this->isJsonOrAjax()) {
                     $this->renderJsonSuccess(array(
-                        'redirect' => $this->createUrl('hotelDashboard/index'),
+                        'redirect' => $this->createUrl($landing),
                         'role' => $user->role,
                         'real_name' => $user->real_name,
                     ), '登录成功');
                     return;
                 }
-                $this->redirect(array('hotelDashboard/index'));
+                $this->redirect([$landing]);
                 return;
             } catch (Exception $e) {
                 OperationLogService::recordFailure('auth', 'staff_login', 'users', null, ($payload['username'] ?? '') . ': ' . $e->getMessage());

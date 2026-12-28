@@ -129,10 +129,16 @@ class DepartureService
         }
     }
 
-    public static function managerReviews($start, $end)
+    public static function managerReviews($start, $end, $keyword = '', &$paging = null)
     {
-        return Yii::app()->db->createCommand('SELECT rating,review_text,reviewed_at FROM departure_feedback
-            WHERE reviewed_at>=:s AND reviewed_at<:e ORDER BY reviewed_at DESC LIMIT 30')
-            ->queryAll(true, [':s'=>$start, ':e'=>HotelDate::addDays($end, 1)]);
+        $paging ??= HotelSearch::page(1);
+        $params = [':s'=>$start, ':e'=>HotelDate::addDays($end,1)];
+        $filter = '';
+        if ($keyword !== '') {
+            $filter = ' AND ' . HotelSearch::matches(['review_text','rating','reviewed_at']);
+            $params[':kw'] = HotelSearch::like($keyword);
+        }
+        return HotelSearch::queryPage("SELECT rating,review_text,reviewed_at FROM departure_feedback
+            WHERE reviewed_at>=:s AND reviewed_at<:e $filter ORDER BY reviewed_at DESC,order_id DESC", $params, $paging);
     }
 }

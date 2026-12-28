@@ -83,7 +83,7 @@
     });
     if (!count) lines.textContent = '点击房型旁的 + 选择间数';
     document.getElementById('estimatedRate').textContent = money(total);
-    document.getElementById('depositHint').textContent = count ? '建议押金 ' + money(deposit) + '，不计入房费。' : '入住押金另计，离店时多退少补。';
+    document.getElementById('depositHint').textContent = count ? '预付金 ' + money(deposit) + '，支付后确认预订。' : '确认预订时支付预付金。';
     jump.hidden = clear.hidden = !count;
     jump.textContent = count + ' 间 · ' + nights + ' 晚　' + money(total) + '　查看预订 ↓';
     if (form) form.querySelector('button').disabled = !count;
@@ -126,26 +126,18 @@
     sessionStorage.removeItem(draftKey);
   } catch (_) { /* 无可恢复的选择 */ }
   render();
-  const group = form.elements.group_name;
-  const changeType = () => {
-    const team = form.elements.order_type.value === 'group';
-    group.parentElement.hidden = group.disabled = !team;
-    group.required = team;
-  };
-  form.elements.order_type.onchange = changeType;
-  changeType();
-  let key = HotelApp.newRequestKey('portal');
   form.onsubmit = function(e) {
     e.preventDefault();
     updateDates();
     if (layout.hidden || !requests().length) return;
-    const payload = Object.fromEntries(new FormData(form));
-    payload.request_key = key;
-    payload.planned_checkin_date = arrival.value;
-    payload.planned_checkout_date = departure.value;
-    payload.room_requests = requests();
-    HotelApp.postJson(form.action, payload, {button:form.querySelector('button'), notice:document.getElementById('portalNotice')})
-      .then(() => { location.href = form.dataset.orders; })
-      .catch(err => { if (err && err.success === false) key = HotelApp.newRequestKey('portal'); });
+    const cart = {
+      account: form.dataset.account, checkin: arrival.value, checkout: departure.value,
+      rooms: requests(), contact: Object.fromEntries(new FormData(form)),
+      orderKey: HotelApp.newRequestKey('order'), payKey: HotelApp.newRequestKey('pay')
+    };
+    try {
+      sessionStorage.setItem('homing.cart',JSON.stringify(cart));
+      location.href = form.dataset.cart;
+    } catch (_) { HotelApp.showNotice(document.getElementById('portalNotice'),false,'浏览器无法保存购物车，请重试'); }
   };
 })();

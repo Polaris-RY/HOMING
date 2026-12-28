@@ -6,7 +6,7 @@
     <input type="hidden" name="_csrf" value="<?php echo CHtml::encode($csrf); ?>" />
     <div class="fgroup"><label>用户名（英文或数字，唯一）</label><input name="username" required /></div>
     <div class="fgroup"><label>您的姓名 / 称呼</label><input name="display_name" required /></div>
-    <div class="fgroup"><label>联系电话（会员权益到店核验）</label><input name="phone" required /></div>
+    <div class="fgroup"><label>联系电话（会员权益到店核验）</label><input name="phone" type="tel" maxlength="30" pattern="<?= GuestInput::PHONE_PATTERN ?>" title="<?= GuestInput::PHONE_HINT ?>" required /></div>
     <div class="fgroup"><label>设置密码（至少 6 位）</label><input type="password" name="password" minlength="6" required /></div>
     <button type="submit" class="btn btn-primary" style="padding:10px">完成注册并登录</button>
   </form>
