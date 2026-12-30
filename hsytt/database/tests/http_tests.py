@@ -50,7 +50,7 @@ def check(condition, label):
 
 anonymous = Client()
 check(anonymous.call('hotelBilling/index')[0] == 401, 'Staff route requires staff login')
-check(anonymous.call('user/index')[0] == 404, 'Hotel entry cannot route into teacher controllers')
+check(anonymous.call('user/index')[0] == 404, 'Hotel entry rejects controllers outside the allowlist')
 customer = Client()
 customer.login('hotelPortal', 'guest_m001')
 check(customer.call('hotelBilling/index')[0] == 401, 'Customer session grants no employee permissions')

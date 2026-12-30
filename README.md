@@ -2,13 +2,13 @@
 
 > 推门是客，再来是归人。
 
-面向中小型酒店的 Web 应用，基于 **PHP 8.0 · Yii 1.1.19 · MySQL 8.0**。宾客和五类员工共用同一笔住宿订单，从查房、预订、入住到退房、清扫和回访均可追溯。
+归庭是一套面向中小型酒店的管理系统，基于 **PHP 8.0 · Yii 1.1.19 · MySQL 8.0**。宾客在线预订房型，前台到店分房，客房部跟进服务与清扫，经理可以从每日营收追溯到每笔订单的费用和收退款记录。
 
-**[启动演示酒店](hsytt/database/README.md#独立演示酒店)** · 11 种房型、60 间客房、244 笔合成订单、35 个已夜审营业日。可从热门房型查到对应订单，也可从每日营收查到原始费用和收退款流水。
+[快速启动](#快速启动) · [演示路线](hsytt/database/README.md#推荐演示顺序) · [架构与数据设计](docs/architecture.md) · [开发与测试](CONTRIBUTING.md)
 
-[快速启动](#快速启动) · [数据与业务设计](docs/architecture.md) · [部署与演示](hsytt/database/README.md) · [开发与测试](CONTRIBUTING.md)
+![前台工作台：按房态筛选客房，查看房价、清扫和维修进度](docs/room-status.webp)
 
-![归庭庭院入口](hsytt/static/hotel/photos/courtyard.jpg)
+演示酒店包含 **11 种房型、60 间客房、244 笔模拟订单**，已有 35 个营业日完成夜审。两张截图均来自首次初始化的演示库。
 
 ## 一次住宿，两个入口
 
@@ -21,11 +21,7 @@
 | 值班经理 | 核对异常、关闭营业日、查看入住率与营业收入、导出 CSV、阅读反馈 |
 | 系统管理员 | 管理员工账号、分配岗位，查看账号操作日志 |
 
-<p>
-  <img src="hsytt/static/hotel/photos/STD.jpg" alt="庭院标准双床房" width="32%" />
-  <img src="hsytt/static/hotel/photos/DLX.jpg" alt="观海豪华大床房" width="32%" />
-  <img src="hsytt/static/hotel/photos/SUITE.jpg" alt="云台双卧套房" width="32%" />
-</p>
+![宾客预订页：按入住和离店日期查询房型、房价与预付金额](docs/guest-booking.webp)
 
 ## 快速启动
 

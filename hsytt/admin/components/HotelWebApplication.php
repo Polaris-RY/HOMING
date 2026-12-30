@@ -1,5 +1,5 @@
 <?php
-/** 保留总项目里的老师代码，但酒店入口只路由到酒店控制器。 */
+/** 酒店入口仅允许访问白名单中的控制器。 */
 class HotelWebApplication extends CWebApplication
 {
     public function createController($route, $owner = null)

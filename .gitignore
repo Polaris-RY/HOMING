@@ -1,4 +1,4 @@
-# 本地教学工作区与归庭共存。只发布酒店模块，保留本机原件。
+# 仅收录应用、项目文档与自动化工作流。
 /*
 !/.gitignore
 !/.gitattributes
@@ -9,8 +9,6 @@
 /.github/*
 !/.github/workflows/
 !/hsytt/
-# 课程资料、组内分工和私发说明仅在本地保留。
-/项目协作/
 
 /hsytt/*
 !/hsytt/hotel.php

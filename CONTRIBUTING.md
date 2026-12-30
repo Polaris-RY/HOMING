@@ -12,7 +12,7 @@
 | 账务和夜审 | `BillingService`、`PaymentService`、`NightAuditService`、`CheckoutService` | 金额、重复提交、跨日快照、优惠与退款 |
 | 数据库结构 | `hsytt/database/schema/`、`migrate.php`、模型 | 增量脚本可重跑；同步测试库重置逻辑、开店检查、字段字典和 ER 图 |
 
-建议按功能开分支。提交前查看 `git status` 与 `git diff --cached`，只暂存本次修改。提交说明写清改了什么，合并说明附操作步骤、实测结果及相关验收编号。当前工作区的 `.gitignore` 按酒店模块收录；新增目录时可先用 `git check-ignore -v 路径` 核对。
+建议按功能开分支。提交前查看 `git status` 与 `git diff --cached`，只暂存本次修改。提交说明写清改了什么，合并请求中附上复现步骤和测试结果。仓库的 `.gitignore` 按酒店模块收录；新增目录时可先用 `git check-ignore -v 路径` 核对。
 
 ## 配置与数据集
 

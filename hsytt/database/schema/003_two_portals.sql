@@ -1,4 +1,4 @@
--- 增量升级：不删除老师表，不清空酒店数据。由 migrate.php 检测列后执行 ALTER。
+-- 增量升级：保留现有数据，由 migrate.php 检测列后执行 ALTER。
 CREATE TABLE IF NOT EXISTS hotel_business_state (
   id TINYINT UNSIGNED NOT NULL PRIMARY KEY COMMENT '单酒店固定为1；业务写事务互斥锁',
   open_business_date DATE NOT NULL COMMENT '当前未关闭营业日',

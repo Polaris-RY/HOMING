@@ -1,6 +1,6 @@
 <?php
 /**
- * 酒店管理系统独立 Yii 配置（不覆盖老师原有 hsyii 配置）
+ * 酒店管理系统的 Yii 应用配置
  */
 $hotelCfg = require ROOT_PATH . '/include/hotel_runtime_config.php';
 $brand = ['name'=>'归庭', 'english'=>'HOMING', 'motto'=>'推门是客，再来是归人'];

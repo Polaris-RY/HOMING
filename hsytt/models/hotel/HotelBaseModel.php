@@ -1,7 +1,7 @@
 <?php
 /**
  * 酒店业务模型基类
- * 不继承带教学示例副作用的旧 BaseModel，直接基于 CActiveRecord 提供统一时间戳与错误提取。
+ * 基于 CActiveRecord 统一处理时间戳与校验错误提取。
  */
 abstract class HotelBaseModel extends CActiveRecord
 {
